@@ -131,11 +131,12 @@ export function SidebarFooter({ collapsed }: { collapsed?: boolean }) {
   );
 }
 
+
 export function AppSidebar({ collapsed }: { collapsed: boolean }) {
   return (
     <aside
       className={cn(
-        "hidden shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 lg:flex",
+        "hidden h-dvh shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-200 lg:flex",
         collapsed ? "w-[4.25rem]" : "w-64",
       )}
     >
