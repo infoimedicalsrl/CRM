@@ -1,3 +1,4 @@
+
 import { useState, type ReactNode } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { useIsFetching } from "@tanstack/react-query";
@@ -16,11 +17,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const updating = useIsFetching({ predicate: (q) => q.queryKey[0] !== "health" && q.state.data !== undefined }) > 0;
 
   return (
-    <div className="flex min-h-screen bg-background">
+    <div className="flex h-dvh overflow-hidden bg-background">
       <AppSidebar collapsed={collapsed} />
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-border bg-card/95 px-4 py-3 backdrop-blur supports-[backdrop-filter]:bg-card/80">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex shrink-0 items-center gap-3 border-b border-border bg-card/95 px-4 py-3 backdrop-blur supports-[backdrop-filter]:bg-card/80">
           <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
             <SheetTrigger asChild>
               <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Apri menu">
@@ -71,7 +72,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1600px] flex-1 space-y-6 p-4 lg:p-6">
+        <main className="mx-auto min-h-0 w-full max-w-[1600px] flex-1 overflow-y-auto overscroll-contain space-y-6 p-4 lg:p-6">
           {children}
         </main>
       </div>
