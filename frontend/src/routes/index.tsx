@@ -32,7 +32,13 @@ type SalesInvoice = {
   net_amount: number; vat_amount: number; gross_amount: number; status: string;
   source_filename?: string; source_format?: string;
 };
-
+type PurchaseInvoice = {
+  issue_date: string;
+  net_amount: number;
+  vat_amount: number;
+  gross_amount: number;
+};
+type PurchaseInvoiceResponse = { rows: PurchaseInvoice[] };
 const STATUS_COLORS: Record<string, string> = {
   INCASSATA: "#36B989", INCASSO_PARZIALE: "#F5A342", DA_INCASSARE: "#438BFA",
   SCADUTA: "#F46D67", ANNULLATA: "#A3AEC2",
@@ -49,11 +55,14 @@ function DashboardPage() {
   const invoices = useQuery({ queryKey: ["dashboard", "sales-invoices"], queryFn: () => apiGet<SalesInvoice[]>("/api/sales-invoices"), retry: false });
   const financial = useQuery({ queryKey: ["dashboard", "financial-summary", filters.from, filters.to], queryFn: () => apiGet<FinancialSummary>("/api/dashboard/financial-summary", { date_from: filters.from, date_to: filters.to }), retry: false });
   const data = dashboard.data;
+  const purchaseInvoices = useQuery({ queryKey: ["dashboard", "purchase-invoices"], queryFn: () => apiGet<PurchaseInvoiceResponse>("/api/purchase-invoices"), retry: false });
   const allInvoices = invoices.data ?? [];
   const yearInvoices = useMemo(() => allInvoices.filter((invoice) => (!filters.from || invoice.issue_date >= filters.from) && (!filters.to || invoice.issue_date <= filters.to)), [allInvoices, filters.from, filters.to]);
   // I grafici annuali seguono sempre l'anno selezionato, anche quando i filtri globali
   // hanno un intervallo personalizzato o attraversano due anni.
   const selectedYearInvoices = useMemo(() => allInvoices.filter((invoice) => (invoice.issue_date || "").slice(0, 4) === year), [allInvoices, year]);
+  const selectedYearPurchases = useMemo(() => (purchaseInvoices.data?.rows ?? []).filter((invoice) => (invoice.issue_date || "").slice(0, 4) === year), [purchaseInvoices.data, year]);
+  const purchaseTotals = useMemo(() => selectedYearPurchases.reduce((totals, invoice) => ({ net: totals.net + Number(invoice.net_amount || 0), vat: totals.vat + Number(invoice.vat_amount || 0), gross: totals.gross + Number(invoice.gross_amount || 0) }), { net: 0, vat: 0, gross: 0 }), [selectedYearPurchases]);
   const invoiceStatus = useMemo(() => {
     const groups = new Map<string, number>();
     for (const invoice of yearInvoices) groups.set(invoice.status, (groups.get(invoice.status) ?? 0) + 1);
@@ -111,7 +120,7 @@ function DashboardPage() {
         subtitle="Panoramica della tua attività commerciale"
         actions={<div className="flex flex-wrap items-center gap-2">
           <label className="dashboard-year-select"><CalendarDays className="size-4" aria-hidden /><span className="sr-only">Anno di riferimento</span><select aria-label="Anno di riferimento" value={year} onChange={(event) => changeYear(event.target.value)}>{Array.from({ length: 6 }, (_, i) => currentYear - i).map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
-          <Button variant="ghost" size="sm" onClick={() => { void dashboard.refetch(); void invoices.refetch(); void financial.refetch(); }}><RefreshCw className="size-4" aria-hidden /> Aggiorna</Button>
+         <Button variant="ghost" size="sm" onClick={() => { void dashboard.refetch(); void invoices.refetch(); void financial.refetch(); void purchaseInvoices.refetch(); }}><RefreshCw className="size-4" aria-hidden /> Aggiorna</Button>
           <Button variant="outline" size="sm" onClick={() => setFiltersOpen(true)}><SlidersHorizontal className="size-4" aria-hidden /> Filtri</Button>
         </div>}
       />
@@ -129,10 +138,13 @@ function DashboardPage() {
             <Card className="dashboard-panel dashboard-economic-panel">
               <CardHeader className="dashboard-panel-header"><CardTitle>Riepilogo economico {year}</CardTitle></CardHeader>
               <CardContent className="dashboard-economic-grid">
-                <MetricCard label="Fatturato netto" value={financial.isError ? "—" : formatCurrency(financial.data?.invoice_net)} tone="blue" hint="Somma degli imponibili delle fatture emesse" />
-                <MetricCard label="Fatturato lordo" value={formatCurrency(yearInvoices.reduce((sum, invoice) => sum + Number(invoice.gross_amount || 0), 0))} tone="green" hint="Totale fatture emesse, IVA inclusa" />
-                <MetricCard label="IVA" value={financial.isError ? "—" : formatCurrency(financial.data?.invoice_vat)} tone="purple" hint="Somma dell'IVA delle fatture emesse" />
-              </CardContent>
+  <MetricCard label="Fatturato netto" value={financial.isError ? "—" : formatCurrency(financial.data?.invoice_net)} tone="blue" hint="Somma degli imponibili delle fatture emesse" />
+  <MetricCard label="Fatturato lordo" value={formatCurrency(yearInvoices.reduce((sum, invoice) => sum + Number(invoice.gross_amount || 0), 0))} tone="green" hint="Totale fatture emesse, IVA inclusa" />
+  <MetricCard label="IVA" value={financial.isError ? "—" : formatCurrency(financial.data?.invoice_vat)} tone="purple" hint="Somma dell'IVA delle fatture emesse" />
+  <MetricCard label="Fatt. acquisto" value={purchaseInvoices.isError ? "—" : formatCurrency(purchaseTotals.net)} tone="orange" hint="Imponibile delle fatture di acquisto" />
+  <MetricCard label="Fatt. acquisto lordo" value={purchaseInvoices.isError ? "—" : formatCurrency(purchaseTotals.gross)} tone="green" hint="Totale fatture di acquisto, IVA inclusa" />
+  <MetricCard label="IVA acquisto" value={purchaseInvoices.isError ? "—" : formatCurrency(purchaseTotals.vat)} tone="purple" hint="IVA delle fatture di acquisto" />
+</CardContent>
             </Card>
 
             <div className="grid gap-3 xl:grid-cols-[1.18fr_0.92fr]">
