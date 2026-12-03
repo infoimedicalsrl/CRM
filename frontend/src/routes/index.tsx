@@ -63,7 +63,32 @@ function DashboardPage() {
   // hanno un intervallo personalizzato o attraversano due anni.
   const selectedYearInvoices = useMemo(() => allInvoices.filter((invoice) => (invoice.issue_date || "").slice(0, 4) === year), [allInvoices, year]);
   const selectedYearPurchases = useMemo(() => (purchaseInvoices.data?.rows ?? []).filter((invoice) => (invoice.issue_date || "").slice(0, 4) === year), [purchaseInvoices.data, year]);
-  const purchaseTotals = useMemo(() => selectedYearPurchases.reduce((totals, invoice) => ({ net: totals.net + Number(invoice.net_amount || 0), vat: totals.vat + Number(invoice.vat_amount || 0), gross: totals.gross + Number(invoice.gross_amount || 0) }), { net: 0, vat: 0, gross: 0 }), [selectedYearPurchases]);
+
+const economicInvoices = useMemo(() => selectedYearInvoices.filter((invoice) => {
+  if (selectedQuarter === null) return true;
+  const month = Number((invoice.issue_date || "").slice(5, 7));
+  const firstMonth = (selectedQuarter - 1) * 3 + 1;
+  return month >= firstMonth && month <= firstMonth + 2;
+}), [selectedYearInvoices, selectedQuarter]);
+
+const economicPurchases = useMemo(() => selectedYearPurchases.filter((invoice) => {
+  if (selectedQuarter === null) return true;
+  const month = Number((invoice.issue_date || "").slice(5, 7));
+  const firstMonth = (selectedQuarter - 1) * 3 + 1;
+  return month >= firstMonth && month <= firstMonth + 2;
+}), [selectedYearPurchases, selectedQuarter]);
+
+const economicSalesTotals = useMemo(() => economicInvoices.reduce((totals, invoice) => ({
+  net: totals.net + Number(invoice.net_amount || 0),
+  vat: totals.vat + Number(invoice.vat_amount || 0),
+  gross: totals.gross + Number(invoice.gross_amount || 0),
+}), { net: 0, vat: 0, gross: 0 }), [economicInvoices]);
+
+const purchaseTotals = useMemo(() => economicPurchases.reduce((totals, invoice) => ({
+  net: totals.net + Number(invoice.net_amount || 0),
+  vat: totals.vat + Number(invoice.vat_amount || 0),
+  gross: totals.gross + Number(invoice.gross_amount || 0),
+}), { net: 0, vat: 0, gross: 0 }), [economicPurchases]);
   const invoiceStatus = useMemo(() => {
     const groups = new Map<string, number>();
     for (const invoice of yearInvoices) groups.set(invoice.status, (groups.get(invoice.status) ?? 0) + 1);
