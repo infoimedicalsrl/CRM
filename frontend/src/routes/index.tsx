@@ -52,49 +52,59 @@ function DashboardPage() {
   const [selectedQuarter, setSelectedQuarter] = useState<number | null>(null);
   const [filters, setFilters] = useState<GlobalFilterState>({ from: `${currentYear}-01-01`, to: `${currentYear}-12-31` });
   const [filtersOpen, setFiltersOpen] = useState(false);
+
   const dashboard = useQuery({ queryKey: ["dashboard", filters], queryFn: () => getDashboard(filters), retry: false });
   const invoices = useQuery({ queryKey: ["dashboard", "sales-invoices"], queryFn: () => apiGet<SalesInvoice[]>("/api/sales-invoices"), retry: false });
   const financial = useQuery({ queryKey: ["dashboard", "financial-summary", filters.from, filters.to], queryFn: () => apiGet<FinancialSummary>("/api/dashboard/financial-summary", { date_from: filters.from, date_to: filters.to }), retry: false });
   const data = dashboard.data;
   const purchaseInvoices = useQuery({ queryKey: ["dashboard", "purchase-invoices"], queryFn: () => apiGet<PurchaseInvoiceResponse>("/api/purchase-invoices"), retry: false });
+
   const allInvoices = invoices.data ?? [];
   const yearInvoices = useMemo(() => allInvoices.filter((invoice) => (!filters.from || invoice.issue_date >= filters.from) && (!filters.to || invoice.issue_date <= filters.to)), [allInvoices, filters.from, filters.to]);
+
   // I grafici annuali seguono sempre l'anno selezionato, anche quando i filtri globali
   // hanno un intervallo personalizzato o attraversano due anni.
   const selectedYearInvoices = useMemo(() => allInvoices.filter((invoice) => (invoice.issue_date || "").slice(0, 4) === year), [allInvoices, year]);
   const selectedYearPurchases = useMemo(() => (purchaseInvoices.data?.rows ?? []).filter((invoice) => (invoice.issue_date || "").slice(0, 4) === year), [purchaseInvoices.data, year]);
 
-const economicInvoices = useMemo(() => selectedYearInvoices.filter((invoice) => {
-  if (selectedQuarter === null) return true;
-  const month = Number((invoice.issue_date || "").slice(5, 7));
-  const firstMonth = (selectedQuarter - 1) * 3 + 1;
-  return month >= firstMonth && month <= firstMonth + 2;
-}), [selectedYearInvoices, selectedQuarter]);
+  // Filtra le fatture emesse in base al trimestre selezionato.
+  const economicInvoices = useMemo(() => selectedYearInvoices.filter((invoice) => {
+    if (selectedQuarter === null) return true;
+    const month = Number((invoice.issue_date || "").slice(5, 7));
+    const firstMonth = (selectedQuarter - 1) * 3 + 1;
+    return month >= firstMonth && month <= firstMonth + 2;
+  }), [selectedYearInvoices, selectedQuarter]);
 
-const economicPurchases = useMemo(() => selectedYearPurchases.filter((invoice) => {
-  if (selectedQuarter === null) return true;
-  const month = Number((invoice.issue_date || "").slice(5, 7));
-  const firstMonth = (selectedQuarter - 1) * 3 + 1;
-  return month >= firstMonth && month <= firstMonth + 2;
-}), [selectedYearPurchases, selectedQuarter]);
+  // Filtra le fatture di acquisto in base allo stesso trimestre.
+  const economicPurchases = useMemo(() => selectedYearPurchases.filter((invoice) => {
+    if (selectedQuarter === null) return true;
+    const month = Number((invoice.issue_date || "").slice(5, 7));
+    const firstMonth = (selectedQuarter - 1) * 3 + 1;
+    return month >= firstMonth && month <= firstMonth + 2;
+  }), [selectedYearPurchases, selectedQuarter]);
 
-const economicSalesTotals = useMemo(() => economicInvoices.reduce((totals, invoice) => ({
-  net: totals.net + Number(invoice.net_amount || 0),
-  vat: totals.vat + Number(invoice.vat_amount || 0),
-  gross: totals.gross + Number(invoice.gross_amount || 0),
-}), { net: 0, vat: 0, gross: 0 }), [economicInvoices]);
+  // Totali delle fatture emesse.
+  const economicSalesTotals = useMemo(() => economicInvoices.reduce((totals, invoice) => ({
+    net: totals.net + Number(invoice.net_amount || 0),
+    vat: totals.vat + Number(invoice.vat_amount || 0),
+    gross: totals.gross + Number(invoice.gross_amount || 0),
+  }), { net: 0, vat: 0, gross: 0 }), [economicInvoices]);
 
-const purchaseTotals = useMemo(() => economicPurchases.reduce((totals, invoice) => ({
-  net: totals.net + Number(invoice.net_amount || 0),
-  vat: totals.vat + Number(invoice.vat_amount || 0),
-  gross: totals.gross + Number(invoice.gross_amount || 0),
-}), { net: 0, vat: 0, gross: 0 }), [economicPurchases]);
+  // Totali delle fatture di acquisto.
+  const purchaseTotals = useMemo(() => economicPurchases.reduce((totals, invoice) => ({
+    net: totals.net + Number(invoice.net_amount || 0),
+    vat: totals.vat + Number(invoice.vat_amount || 0),
+    gross: totals.gross + Number(invoice.gross_amount || 0),
+  }), { net: 0, vat: 0, gross: 0 }), [economicPurchases]);
+
   const invoiceStatus = useMemo(() => {
     const groups = new Map<string, number>();
     for (const invoice of yearInvoices) groups.set(invoice.status, (groups.get(invoice.status) ?? 0) + 1);
     return Array.from(groups, ([status, value]) => ({ status, label: statusLabel(status), value }));
   }, [yearInvoices]);
+
   const topCustomers = (data?.top_customers ?? []).slice(0, 5);
+
   // I due valori (netto e lordo) sono due serie di barre affiancate per ogni mese.
   // Si usano le fatture emesse e si crea sempre una voce per tutti i 12 mesi.
   const invoiceTrend = useMemo(() => {
@@ -111,6 +121,7 @@ const purchaseTotals = useMemo(() => economicPurchases.reduce((totals, invoice) 
     }
     return values;
   }, [selectedYearInvoices]);
+
   const invoiceCustomerDistribution = useMemo(() => {
     const totals = new Map<string, { name: string; gross_revenue: number }>();
     for (const invoice of selectedYearInvoices) {
@@ -126,16 +137,19 @@ const purchaseTotals = useMemo(() => economicPurchases.reduce((totals, invoice) 
     if (otherTotal > 0) principal.push({ name: "Altri clienti", gross_revenue: otherTotal });
     return principal;
   }, [selectedYearInvoices]);
+
   const selectedYearGross = useMemo(() => selectedYearInvoices.reduce((sum, invoice) => {
     const gross = Number(invoice.gross_amount);
     return sum + (Number.isFinite(gross) ? gross : 0);
   }, 0), [selectedYearInvoices]);
+
   const hasYearRevenue = invoiceTrend.some((item) => item.net > 0 || item.gross > 0);
   const latestInvoices = yearInvoices.slice().sort((a, b) => b.issue_date.localeCompare(a.issue_date)).slice(0, 5);
   const activities = latestInvoices.slice(0, 5).map((invoice) => ({ id: `invoice-${invoice.id}`, title: invoice.status === "INCASSATA" ? "Fattura incassata" : "Fattura registrata", detail: `${invoice.invoice_number} · ${invoice.customer_name}`, date: invoice.issue_date }));
 
   function changeYear(nextYear: string) {
     setYear(nextYear);
+    setSelectedQuarter(null);
     setFilters((previous) => ({ ...previous, from: `${nextYear}-01-01`, to: `${nextYear}-12-31` }));
   }
 
@@ -146,7 +160,7 @@ const purchaseTotals = useMemo(() => economicPurchases.reduce((totals, invoice) 
         subtitle="Panoramica della tua attività commerciale"
         actions={<div className="flex flex-wrap items-center gap-2">
           <label className="dashboard-year-select"><CalendarDays className="size-4" aria-hidden /><span className="sr-only">Anno di riferimento</span><select aria-label="Anno di riferimento" value={year} onChange={(event) => changeYear(event.target.value)}>{Array.from({ length: 6 }, (_, i) => currentYear - i).map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
-         <Button variant="ghost" size="sm" onClick={() => { void dashboard.refetch(); void invoices.refetch(); void financial.refetch(); void purchaseInvoices.refetch(); }}><RefreshCw className="size-4" aria-hidden /> Aggiorna</Button>
+          <Button variant="ghost" size="sm" onClick={() => { void dashboard.refetch(); void invoices.refetch(); void financial.refetch(); void purchaseInvoices.refetch(); }}><RefreshCw className="size-4" aria-hidden /> Aggiorna</Button>
           <Button variant="outline" size="sm" onClick={() => setFiltersOpen(true)}><SlidersHorizontal className="size-4" aria-hidden /> Filtri</Button>
         </div>}
       />
@@ -162,15 +176,22 @@ const purchaseTotals = useMemo(() => economicPurchases.reduce((totals, invoice) 
         <div className="dashboard-main-grid">
           <div className="dashboard-primary-column space-y-3">
             <Card className="dashboard-panel dashboard-economic-panel">
-              <CardHeader className="dashboard-panel-header"><CardTitle>Riepilogo economico {year}</CardTitle></CardHeader>
+              <CardHeader className="dashboard-panel-header flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <CardTitle>Riepilogo economico {year}</CardTitle>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" variant={selectedQuarter === 1 ? "default" : "outline"} onClick={() => setSelectedQuarter((current) => current === 1 ? null : 1)}>1° trimestre</Button>
+                  <Button size="sm" variant={selectedQuarter === 2 ? "default" : "outline"} onClick={() => setSelectedQuarter((current) => current === 2 ? null : 2)}>2° trimestre</Button>
+                  <Button size="sm" variant={selectedQuarter === 3 ? "default" : "outline"} onClick={() => setSelectedQuarter((current) => current === 3 ? null : 3)}>3° trimestre</Button>
+                </div>
+              </CardHeader>
               <CardContent className="dashboard-economic-grid">
-  <MetricCard label="Fatturato netto" value={financial.isError ? "—" : formatCurrency(financial.data?.invoice_net)} tone="blue" hint="Somma degli imponibili delle fatture emesse" />
-  <MetricCard label="Fatturato lordo" value={formatCurrency(yearInvoices.reduce((sum, invoice) => sum + Number(invoice.gross_amount || 0), 0))} tone="green" hint="Totale fatture emesse, IVA inclusa" />
-  <MetricCard label="IVA" value={financial.isError ? "—" : formatCurrency(financial.data?.invoice_vat)} tone="purple" hint="Somma dell'IVA delle fatture emesse" />
-  <MetricCard label="Fatt. acquisto" value={purchaseInvoices.isError ? "—" : formatCurrency(purchaseTotals.net)} tone="orange" hint="Imponibile delle fatture di acquisto" />
-  <MetricCard label="Fatt. acquisto lordo" value={purchaseInvoices.isError ? "—" : formatCurrency(purchaseTotals.gross)} tone="green" hint="Totale fatture di acquisto, IVA inclusa" />
-  <MetricCard label="IVA acquisto" value={purchaseInvoices.isError ? "—" : formatCurrency(purchaseTotals.vat)} tone="purple" hint="IVA delle fatture di acquisto" />
-</CardContent>
+                <MetricCard label="Fatturato netto" value={invoices.isError ? "—" : formatCurrency(economicSalesTotals.net)} tone="blue" hint="Somma degli imponibili delle fatture emesse" />
+                <MetricCard label="Fatturato lordo" value={invoices.isError ? "—" : formatCurrency(economicSalesTotals.gross)} tone="green" hint="Totale fatture emesse, IVA inclusa" />
+                <MetricCard label="IVA" value={invoices.isError ? "—" : formatCurrency(economicSalesTotals.vat)} tone="purple" hint="Somma dell'IVA delle fatture emesse" />
+                <MetricCard label="Fatt. acquisto" value={purchaseInvoices.isError ? "—" : formatCurrency(purchaseTotals.net)} tone="orange" hint="Imponibile delle fatture di acquisto" />
+                <MetricCard label="Fatt. acquisto lordo" value={purchaseInvoices.isError ? "—" : formatCurrency(purchaseTotals.gross)} tone="green" hint="Totale fatture di acquisto, IVA inclusa" />
+                <MetricCard label="IVA acquisto" value={purchaseInvoices.isError ? "—" : formatCurrency(purchaseTotals.vat)} tone="purple" hint="IVA delle fatture di acquisto" />
+              </CardContent>
             </Card>
 
             <div className="grid gap-3 xl:grid-cols-[1.18fr_0.92fr]">
@@ -251,6 +272,7 @@ function statusLabel(status: string) {
   const labels: Record<string, string> = { INCASSATA: "Incassata", INCASSO_PARZIALE: "Parziale", DA_INCASSARE: "Da incassare", SCADUTA: "Scaduta", ANNULLATA: "Annullata" };
   return labels[status] ?? status.replaceAll("_", " ").toLowerCase();
 }
+
 function formatDate(value: string) {
   if (!value) return "—";
   const date = new Date(`${value.slice(0, 10)}T12:00:00`);
