@@ -138,10 +138,13 @@ function DashboardPage() {
             <Card className="dashboard-panel dashboard-economic-panel">
               <CardHeader className="dashboard-panel-header"><CardTitle>Riepilogo economico {year}</CardTitle></CardHeader>
               <CardContent className="dashboard-economic-grid">
-                <MetricCard label="Fatturato netto" value={financial.isError ? "—" : formatCurrency(financial.data?.invoice_net)} tone="blue" hint="Somma degli imponibili delle fatture emesse" />
-                <MetricCard label="Fatturato lordo" value={formatCurrency(yearInvoices.reduce((sum, invoice) => sum + Number(invoice.gross_amount || 0), 0))} tone="green" hint="Totale fatture emesse, IVA inclusa" />
-                <MetricCard label="IVA" value={financial.isError ? "—" : formatCurrency(financial.data?.invoice_vat)} tone="purple" hint="Somma dell'IVA delle fatture emesse" />
-              </CardContent>
+  <MetricCard label="Fatturato netto" value={financial.isError ? "—" : formatCurrency(financial.data?.invoice_net)} tone="blue" hint="Somma degli imponibili delle fatture emesse" />
+  <MetricCard label="Fatturato lordo" value={formatCurrency(yearInvoices.reduce((sum, invoice) => sum + Number(invoice.gross_amount || 0), 0))} tone="green" hint="Totale fatture emesse, IVA inclusa" />
+  <MetricCard label="IVA" value={financial.isError ? "—" : formatCurrency(financial.data?.invoice_vat)} tone="purple" hint="Somma dell'IVA delle fatture emesse" />
+  <MetricCard label="Fatt. acquisto" value={purchaseInvoices.isError ? "—" : formatCurrency(purchaseTotals.net)} tone="orange" hint="Imponibile delle fatture di acquisto" />
+  <MetricCard label="Fatt. acquisto lordo" value={purchaseInvoices.isError ? "—" : formatCurrency(purchaseTotals.gross)} tone="green" hint="Totale fatture di acquisto, IVA inclusa" />
+  <MetricCard label="IVA acquisto" value={purchaseInvoices.isError ? "—" : formatCurrency(purchaseTotals.vat)} tone="purple" hint="IVA delle fatture di acquisto" />
+</CardContent>
             </Card>
 
             <div className="grid gap-3 xl:grid-cols-[1.18fr_0.92fr]">
