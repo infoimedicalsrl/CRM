@@ -55,13 +55,13 @@ function DashboardPage() {
   const invoices = useQuery({ queryKey: ["dashboard", "sales-invoices"], queryFn: () => apiGet<SalesInvoice[]>("/api/sales-invoices"), retry: false });
   const financial = useQuery({ queryKey: ["dashboard", "financial-summary", filters.from, filters.to], queryFn: () => apiGet<FinancialSummary>("/api/dashboard/financial-summary", { date_from: filters.from, date_to: filters.to }), retry: false });
   const data = dashboard.data;
-    const purchaseInvoices = useQuery({ queryKey: ["dashboard", "purchase-invoices"], queryFn: () => apiGet<PurchaseInvoiceResponse>("/api/purchase-invoices"), retry: false });
+  const purchaseInvoices = useQuery({ queryKey: ["dashboard", "purchase-invoices"], queryFn: () => apiGet<PurchaseInvoiceResponse>("/api/purchase-invoices"), retry: false });
   const allInvoices = invoices.data ?? [];
   const yearInvoices = useMemo(() => allInvoices.filter((invoice) => (!filters.from || invoice.issue_date >= filters.from) && (!filters.to || invoice.issue_date <= filters.to)), [allInvoices, filters.from, filters.to]);
   // I grafici annuali seguono sempre l'anno selezionato, anche quando i filtri globali
   // hanno un intervallo personalizzato o attraversano due anni.
   const selectedYearInvoices = useMemo(() => allInvoices.filter((invoice) => (invoice.issue_date || "").slice(0, 4) === year), [allInvoices, year]);
-    const selectedYearPurchases = useMemo(() => (purchaseInvoices.data?.rows ?? []).filter((invoice) => (invoice.issue_date || "").slice(0, 4) === year), [purchaseInvoices.data, year]);
+  const selectedYearPurchases = useMemo(() => (purchaseInvoices.data?.rows ?? []).filter((invoice) => (invoice.issue_date || "").slice(0, 4) === year), [purchaseInvoices.data, year]);
   const purchaseTotals = useMemo(() => selectedYearPurchases.reduce((totals, invoice) => ({ net: totals.net + Number(invoice.net_amount || 0), vat: totals.vat + Number(invoice.vat_amount || 0), gross: totals.gross + Number(invoice.gross_amount || 0) }), { net: 0, vat: 0, gross: 0 }), [selectedYearPurchases]);
   const invoiceStatus = useMemo(() => {
     const groups = new Map<string, number>();
