@@ -49,6 +49,7 @@ function DashboardPage() {
   const navigate = useNavigate();
   const currentYear = new Date().getFullYear();
   const [year, setYear] = useState(String(currentYear));
+  const [selectedQuarter, setSelectedQuarter] = useState<number | null>(null);
   const [filters, setFilters] = useState<GlobalFilterState>({ from: `${currentYear}-01-01`, to: `${currentYear}-12-31` });
   const [filtersOpen, setFiltersOpen] = useState(false);
   const dashboard = useQuery({ queryKey: ["dashboard", filters], queryFn: () => getDashboard(filters), retry: false });
