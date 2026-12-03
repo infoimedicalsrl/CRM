@@ -120,7 +120,7 @@ function DashboardPage() {
         subtitle="Panoramica della tua attività commerciale"
         actions={<div className="flex flex-wrap items-center gap-2">
           <label className="dashboard-year-select"><CalendarDays className="size-4" aria-hidden /><span className="sr-only">Anno di riferimento</span><select aria-label="Anno di riferimento" value={year} onChange={(event) => changeYear(event.target.value)}>{Array.from({ length: 6 }, (_, i) => currentYear - i).map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
-          <Button variant="ghost" size="sm" onClick={() => { void dashboard.refetch(); void invoices.refetch(); void financial.refetch(); }}><RefreshCw className="size-4" aria-hidden /> Aggiorna</Button>
+         <Button variant="ghost" size="sm" onClick={() => { void dashboard.refetch(); void invoices.refetch(); void financial.refetch(); void purchaseInvoices.refetch(); }}><RefreshCw className="size-4" aria-hidden /> Aggiorna</Button>
           <Button variant="outline" size="sm" onClick={() => setFiltersOpen(true)}><SlidersHorizontal className="size-4" aria-hidden /> Filtri</Button>
         </div>}
       />
