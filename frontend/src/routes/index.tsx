@@ -61,9 +61,9 @@ function DashboardPage() {
   // I grafici annuali seguono sempre l'anno selezionato, anche quando i filtri globali
   // hanno un intervallo personalizzato o attraversano due anni.
   const selectedYearInvoices = useMemo(() => allInvoices.filter((invoice) => (invoice.issue_date || "").slice(0, 4) === year), [allInvoices, year]);
-  const invoiceStatus = useMemo(() => {
-      const selectedYearPurchases = useMemo(() => (purchaseInvoices.data?.rows ?? []).filter((invoice) => (invoice.issue_date || "").slice(0, 4) === year), [purchaseInvoices.data, year]);
+    const selectedYearPurchases = useMemo(() => (purchaseInvoices.data?.rows ?? []).filter((invoice) => (invoice.issue_date || "").slice(0, 4) === year), [purchaseInvoices.data, year]);
   const purchaseTotals = useMemo(() => selectedYearPurchases.reduce((totals, invoice) => ({ net: totals.net + Number(invoice.net_amount || 0), vat: totals.vat + Number(invoice.vat_amount || 0), gross: totals.gross + Number(invoice.gross_amount || 0) }), { net: 0, vat: 0, gross: 0 }), [selectedYearPurchases]);
+  const invoiceStatus = useMemo(() => {
     const groups = new Map<string, number>();
     for (const invoice of yearInvoices) groups.set(invoice.status, (groups.get(invoice.status) ?? 0) + 1);
     return Array.from(groups, ([status, value]) => ({ status, label: statusLabel(status), value }));
