@@ -10,7 +10,6 @@
   --font-sans: "Instrument Sans", sans-serif;
   --font-display: "Alata", sans-serif;
   --font-mono: "Red Hat Mono", monospace;
-
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -18,7 +17,6 @@
   --radius-2xl: calc(var(--radius) + 8px);
   --radius-3xl: calc(var(--radius) + 12px);
   --radius-4xl: calc(var(--radius) + 16px);
-
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -61,14 +59,12 @@
 
 :root {
   --radius: 0.75rem;
-
   --background: #f4f6fb;
   --foreground: #121c2c;
   --card: #ffffff;
   --card-foreground: #121c2c;
   --popover: #ffffff;
   --popover-foreground: #121c2c;
-
   --primary: #0037b0;
   --primary-foreground: #ffffff;
   --secondary: #e9edf5;
@@ -77,26 +73,22 @@
   --muted-foreground: #737e91;
   --accent: #eaf0fb;
   --accent-foreground: #0037b0;
-
   --destructive: #bd3434;
   --destructive-foreground: #ffffff;
   --border: #d0d5e2;
   --input: #d0d5e2;
   --ring: #2151da;
-
   --chart-1: #2151da;
   --chart-2: #479e96;
   --chart-3: #d97707;
   --chart-4: #8b78c6;
   --chart-5: #8290a6;
-
   --success: #21866f;
   --success-foreground: #ffffff;
   --warning: #d97707;
   --warning-foreground: #ffffff;
   --info: #2151da;
   --info-foreground: #ffffff;
-
   --sidebar: #121c2c;
   --sidebar-foreground: #ecf1ff;
   --sidebar-primary: #2151da;
@@ -181,9 +173,7 @@
   }
 }
 
-/* ---------------------------------------------------------
-   APP SHELL
---------------------------------------------------------- */
+/* APP SHELL */
 
 .crm-dashboard {
   display: flex;
@@ -307,9 +297,7 @@
   height: 16px;
 }
 
-/* ---------------------------------------------------------
-   ECONOMIC SUMMARY / KPI
---------------------------------------------------------- */
+/* ECONOMIC SUMMARY / KPI */
 
 .crm-economic-section {
   display: flex;
@@ -475,14 +463,12 @@
   color: #8065b8;
 }
 
-/* ---------------------------------------------------------
-   MAIN DASHBOARD GRID
---------------------------------------------------------- */
+/* MAIN DASHBOARD GRID */
 
 .crm-dashboard-grid {
   display: grid;
   min-width: 0;
-  grid-template-columns: minmax(0, 1.85fr) minmax(300px, 1fr);
+  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
   align-items: start;
   gap: 18px;
 }
@@ -569,9 +555,7 @@
   height: 13px;
 }
 
-/* ---------------------------------------------------------
-   REVENUE CHART
---------------------------------------------------------- */
+/* REVENUE CHART */
 
 .crm-chart-content {
   min-width: 0;
@@ -625,9 +609,8 @@
   fill: #f4f6fb;
 }
 
-/* ---------------------------------------------------------
-   CUSTOMER DISTRIBUTION
---------------------------------------------------------- */
+/* CUSTOMER DISTRIBUTION */
+
 .crm-distribution-content {
   display: grid;
   min-width: 0;
@@ -720,7 +703,7 @@
   height: 8px;
   overflow: hidden;
   border-radius: 999px;
-  background: #e7eefF;
+  background: #e7eeff;
 }
 
 .crm-customer-progress-fill {
@@ -728,9 +711,8 @@
   height: 100%;
   border-radius: 999px;
 }
-/* ---------------------------------------------------------
-   LATEST INVOICES
---------------------------------------------------------- */
+
+/* LATEST INVOICES */
 
 .crm-invoice-list {
   padding: 0 16px 8px !important;
@@ -855,14 +837,14 @@
   color: #737e91;
 }
 
-/* ---------------------------------------------------------
-   DUE DATES AND OPERATIONS
---------------------------------------------------------- */
+/* OPERATIONS */
 
-.crm-due-list {
+.crm-operations-content {
   display: flex;
+  min-width: 0;
   flex-direction: column;
-  padding: 0 16px 14px !important;
+  gap: 12px;
+  padding: 0 16px 16px !important;
 }
 
 .crm-heading-icon {
@@ -882,53 +864,134 @@
   height: 16px;
 }
 
-.crm-due-row {
+.crm-operation-alert {
   display: flex;
-  width: 100%;
   min-width: 0;
+  flex-direction: column;
+  gap: 11px;
+  border: 1px solid #f0dfc9;
+  border-radius: 10px;
+  padding: 13px;
+  background: #fff9f1;
+}
+
+.crm-operation-alert-heading {
+  display: flex;
   align-items: center;
-  gap: 10px;
-  border: 0;
-  border-top: 1px solid #edf0f5;
-  padding: 12px 2px;
-  background: transparent;
-  text-align: left;
+  gap: 9px;
+  color: #8d510e;
+  font-size: 11px;
+  font-weight: 600;
 }
 
-.crm-due-row:hover {
-  background: #f8f9fc;
+.crm-operation-icon {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: #fff0dc;
+  color: #d97707;
 }
 
-.crm-due-indicator {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 8px;
-  border-radius: 50%;
+.crm-operation-icon svg {
+  width: 15px;
+  height: 15px;
 }
 
-.crm-due-indicator.is-overdue {
-  background: #d97707;
-  box-shadow: 0 0 0 3px #fff3e5;
+.crm-operation-icon.is-blue {
+  background: #edf2ff;
+  color: #2151da;
 }
 
-.crm-due-indicator.is-upcoming {
-  background: #479e96;
-  box-shadow: 0 0 0 3px #e9f6f1;
+.crm-operation-icon.is-green {
+  background: #e9f6f1;
+  color: #21866f;
 }
 
-.crm-due-info,
-.crm-due-value {
+.crm-operation-alert-detail {
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 3px;
 }
 
-.crm-due-info {
-  flex: 1;
+.crm-operation-alert-detail strong {
+  overflow: hidden;
+  color: #273142;
+  font-family: "Red Hat Mono", monospace;
+  font-size: 10px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.crm-due-info strong {
+.crm-operation-alert-detail span {
+  overflow: hidden;
+  color: #737e91;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crm-operation-alert-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-top: 1px solid #f0dfc9;
+  padding-top: 9px;
+}
+
+.crm-operation-alert-footer strong {
+  color: #273142;
+  font-family: "Alata", sans-serif;
+  font-size: 17px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.crm-operation-alert-footer span {
+  color: #a45b0a;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.crm-operation-empty {
+  margin: 0;
+  color: #737e91;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.crm-operation-metric {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-top: 1px solid #edf0f5;
+  padding: 12px 0 0;
+}
+
+.crm-operation-metric-info {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 9px;
+}
+
+.crm-operation-metric-info > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.crm-operation-metric-info strong {
   overflow: hidden;
   color: #273142;
   font-size: 10px;
@@ -937,68 +1000,51 @@
   white-space: nowrap;
 }
 
-.crm-due-info span,
-.crm-due-info time {
+.crm-operation-metric-info span:not(.crm-operation-icon) {
   color: #7b8496;
   font-size: 9px;
+  line-height: 1.4;
 }
 
-.crm-due-value {
+.crm-operation-action {
+  display: inline-flex !important;
+  min-width: 55px;
+  height: 30px !important;
   flex-shrink: 0;
-  align-items: flex-end;
-}
-
-.crm-due-value strong {
-  color: #273142;
-  font-size: 10px;
-  font-weight: 600;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.crm-due-value span {
-  font-size: 9px;
-  font-weight: 600;
-}
-
-.crm-due-value .is-overdue {
-  color: #b76516;
-}
-
-.crm-due-value .is-upcoming {
-  color: #21866f;
-}
-
-.crm-view-all-button {
-  display: flex !important;
-  width: 100%;
-  height: 36px !important;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  margin-top: 9px;
+  gap: 5px;
   border: 1px solid #d0d5e2 !important;
-  border-radius: 8px !important;
+  border-radius: 7px !important;
+  padding: 0 9px !important;
   background: #ffffff !important;
   color: #526078 !important;
-  font-size: 10px !important;
+  font-size: 9px !important;
   font-weight: 600 !important;
   box-shadow: none !important;
 }
 
-.crm-view-all-button:hover {
+.crm-operation-action:hover {
   border-color: #aab5c8 !important;
   background: #f8f9fc !important;
 }
 
-.crm-view-all-button svg {
-  width: 13px;
-  height: 13px;
+.crm-operation-action svg {
+  width: 12px;
+  height: 12px;
 }
 
-/* ---------------------------------------------------------
-   TOP CUSTOMERS
---------------------------------------------------------- */
+.crm-operation-warning {
+  margin: 0;
+  border-radius: 7px;
+  padding: 8px 10px;
+  background: #fff3e5;
+  color: #a45b0a;
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+/* TOP CUSTOMERS */
 
 .crm-top-customers {
   display: flex;
@@ -1073,9 +1119,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------------------------------------------------------
-   STATES
---------------------------------------------------------- */
+/* STATES */
 
 .crm-empty-state,
 .crm-loading-state {
@@ -1106,9 +1150,7 @@
   font-size: 10px !important;
 }
 
-/* ---------------------------------------------------------
-   RESPONSIVE
---------------------------------------------------------- */
+/* RESPONSIVE */
 
 @media (min-width: 1600px) {
   .crm-dashboard {
@@ -1131,7 +1173,7 @@
 
 @media (max-width: 1200px) {
   .crm-dashboard-grid {
-    grid-template-columns: minmax(0, 1fr) minmax(280px, 0.85fr);
+    grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
     gap: 14px;
   }
 
@@ -1144,8 +1186,8 @@
   }
 
   .crm-distribution-content {
-    grid-template-columns: minmax(160px, 0.8fr) minmax(0, 1.2fr);
-    gap: 8px;
+    grid-template-columns: minmax(176px, 1fr) minmax(0, 2fr);
+    gap: 12px;
     padding-inline: 12px !important;
   }
 }
@@ -1262,6 +1304,10 @@
   .crm-invoice-list,
   .crm-due-list,
   .crm-top-customers {
+    padding-inline: 12px !important;
+  }
+
+  .crm-operations-content {
     padding-inline: 12px !important;
   }
 
