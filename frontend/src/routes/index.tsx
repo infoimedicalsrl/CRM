@@ -182,6 +182,7 @@ function DashboardPage() {
                   <Button size="sm" variant={selectedQuarter === 1 ? "default" : "outline"} onClick={() => setSelectedQuarter((current) => current === 1 ? null : 1)}>1° trimestre</Button>
                   <Button size="sm" variant={selectedQuarter === 2 ? "default" : "outline"} onClick={() => setSelectedQuarter((current) => current === 2 ? null : 2)}>2° trimestre</Button>
                   <Button size="sm" variant={selectedQuarter === 3 ? "default" : "outline"} onClick={() => setSelectedQuarter((current) => current === 3 ? null : 3)}>3° trimestre</Button>
+                  <Button size="sm" variant={selectedQuarter === 4 ? "default" : "outline"} onClick={() => setSelectedQuarter((current) => current === 4 ? null : 4)}>4° trimestre</Button>
                 </div>
               </CardHeader>
               <CardContent className="dashboard-economic-grid">
