@@ -1,3 +1,4 @@
+
 import { useMemo, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -17,15 +18,18 @@ import {
   ArrowRight,
   CalendarDays,
   CirclePlus,
-  Clock3,
+  FileText,
   Filter,
   RefreshCw,
   TrendingDown,
   TrendingUp,
   Wallet,
-  FileText,
   ReceiptText,
+  Clock3,
+  Truck,
+  ShoppingCart,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { GlobalFilters } from "@/components/app/global-filters";
 import { ChartSkeleton, ErrorState, KpiSkeleton } from "@/components/app/states";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -38,9 +42,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { formatCurrency } from "@/lib/format";
-import { getDashboard } from "@/services/dashboard";
 import { apiGet } from "@/services/api";
-import type { GlobalFilterState } from "@/types";
+import { getOrders } from "@/services/orders";
+import { getDDTs } from "@/services/ddts";
+import type {
+  DDTListItem,
+  GlobalFilterState,
+  Order,
+} from "@/types";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -89,6 +98,11 @@ type PurchaseInvoiceResponse = {
   rows: PurchaseInvoice[];
 };
 
+type CustomerDistributionItem = {
+  name: string;
+  value: number;
+};
+
 const MONTHS = [
   "Gen",
   "Feb",
@@ -110,6 +124,7 @@ const CHART_COLORS = [
   "#D97707",
   "#8B78C6",
   "#8290A6",
+  "#747686",
 ];
 
 const STATUS_STYLES: Record<string, string> = {
@@ -132,7 +147,7 @@ function DashboardPage() {
   });
   const [filtersOpen, setFiltersOpen] = useState(false);
 
-  const dashboardFilters = useMemo(() => {
+  const periodFilters = useMemo(() => {
     if (selectedQuarter === null) return filters;
 
     const firstMonth = (selectedQuarter - 1) * 3 + 1;
@@ -155,12 +170,6 @@ function DashboardPage() {
     };
   }, [filters, selectedQuarter, year]);
 
-  const dashboard = useQuery({
-    queryKey: ["dashboard", dashboardFilters],
-    queryFn: () => getDashboard(dashboardFilters),
-    retry: false,
-  });
-
   const invoices = useQuery({
     queryKey: ["dashboard", "sales-invoices"],
     queryFn: () => apiGet<SalesInvoice[]>("/api/sales-invoices"),
@@ -173,55 +182,70 @@ function DashboardPage() {
     retry: false,
   });
 
+  const orders = useQuery({
+    queryKey: ["dashboard", "orders"],
+    queryFn: () => getOrders(),
+    retry: false,
+  });
+
+  const ddts = useQuery({
+    queryKey: ["dashboard", "ddts"],
+    queryFn: () => getDDTs(),
+    retry: false,
+  });
+
   const allInvoices = invoices.data ?? [];
   const allPurchases = purchaseInvoices.data?.rows ?? [];
-
-  const yearInvoices = useMemo(
-    () =>
-      allInvoices.filter(
-        (invoice) =>
-          (!filters.from || invoice.issue_date >= filters.from) &&
-          (!filters.to || invoice.issue_date <= filters.to),
-      ),
-    [allInvoices, filters.from, filters.to],
-  );
-
-  const selectedYearInvoices = yearInvoices;
-
-  const selectedYearPurchases = useMemo(
-    () =>
-      allPurchases.filter(
-        (invoice) =>
-          (!filters.from || invoice.issue_date >= filters.from) &&
-          (!filters.to || invoice.issue_date <= filters.to),
-      ),
-    [allPurchases, filters.from, filters.to],
-  );
+  const allOrders = orders.data ?? [];
+  const allDDTs = ddts.data ?? [];
 
   const economicInvoices = useMemo(
     () =>
-      selectedYearInvoices.filter((invoice) => {
-        if (selectedQuarter === null) return true;
-
-        const month = Number(invoice.issue_date.slice(5, 7));
-        const firstMonth = (selectedQuarter - 1) * 3 + 1;
-
-        return month >= firstMonth && month <= firstMonth + 2;
-      }),
-    [selectedYearInvoices, selectedQuarter],
+      allInvoices.filter(
+        (invoice) =>
+          invoice.status !== "ANNULLATA" &&
+          (!periodFilters.from || invoice.issue_date >= periodFilters.from) &&
+          (!periodFilters.to || invoice.issue_date <= periodFilters.to),
+      ),
+    [allInvoices, periodFilters.from, periodFilters.to],
   );
 
   const economicPurchases = useMemo(
     () =>
-      selectedYearPurchases.filter((invoice) => {
-        if (selectedQuarter === null) return true;
+      allPurchases.filter(
+        (invoice) =>
+          (!periodFilters.from || invoice.issue_date >= periodFilters.from) &&
+          (!periodFilters.to || invoice.issue_date <= periodFilters.to),
+      ),
+    [allPurchases, periodFilters.from, periodFilters.to],
+  );
 
-        const month = Number(invoice.issue_date.slice(5, 7));
-        const firstMonth = (selectedQuarter - 1) * 3 + 1;
+  const periodOrders = useMemo(
+    () =>
+      allOrders.filter(
+        (order) =>
+          (!periodFilters.from ||
+            !order.order_date ||
+            order.order_date >= periodFilters.from) &&
+          (!periodFilters.to ||
+            !order.order_date ||
+            order.order_date <= periodFilters.to),
+      ),
+    [allOrders, periodFilters.from, periodFilters.to],
+  );
 
-        return month >= firstMonth && month <= firstMonth + 2;
-      }),
-    [selectedYearPurchases, selectedQuarter],
+  const periodDDTs = useMemo(
+    () =>
+      allDDTs.filter(
+        (ddt) =>
+          (!periodFilters.from ||
+            !ddt.ddt_date ||
+            ddt.ddt_date >= periodFilters.from) &&
+          (!periodFilters.to ||
+            !ddt.ddt_date ||
+            ddt.ddt_date <= periodFilters.to),
+      ),
+    [allDDTs, periodFilters.from, periodFilters.to],
   );
 
   const salesTotals = useMemo(
@@ -253,20 +277,34 @@ function DashboardPage() {
   const operatingMargin = salesTotals.net - purchaseTotals.net;
   const vatBalance = salesTotals.vat - purchaseTotals.vat;
 
-  const outstandingCredits = useMemo(
-    () =>
-      economicInvoices.reduce((total, invoice) => {
+  const openReceivables = useMemo(() => {
+    return economicInvoices
+      .filter(
+        (invoice) =>
+          invoice.status !== "INCASSATA" &&
+          invoice.status !== "ANNULLATA",
+      )
+      .map((invoice) => {
         const received = (invoice.linked_movements ?? []).reduce(
           (sum, movement) => sum + Math.abs(Number(movement.amount || 0)),
           0,
         );
 
-        return (
-          total +
-          Math.max(0, Number(invoice.gross_amount || 0) - received)
-        );
-      }, 0),
-    [economicInvoices],
+        return {
+          ...invoice,
+          remaining: Math.max(
+            0,
+            Number(invoice.gross_amount || 0) - received,
+          ),
+        };
+      })
+      .filter((invoice) => invoice.remaining > 0)
+      .sort((a, b) => b.issue_date.localeCompare(a.issue_date));
+  }, [economicInvoices]);
+
+  const outstandingCredits = openReceivables.reduce(
+    (total, invoice) => total + invoice.remaining,
+    0,
   );
 
   const monthlyTrend = useMemo(() => {
@@ -274,10 +312,9 @@ function DashboardPage() {
       month,
       salesNet: 0,
       salesGross: 0,
-      purchases: 0,
     }));
 
-    for (const invoice of selectedYearInvoices) {
+    for (const invoice of economicInvoices) {
       const month = Number(invoice.issue_date.slice(5, 7));
 
       if (month < 1 || month > 12) continue;
@@ -286,16 +323,8 @@ function DashboardPage() {
       values[month - 1].salesGross += Number(invoice.gross_amount || 0);
     }
 
-    for (const invoice of selectedYearPurchases) {
-      const month = Number(invoice.issue_date.slice(5, 7));
-
-      if (month < 1 || month > 12) continue;
-
-      values[month - 1].purchases += Number(invoice.net_amount || 0);
-    }
-
     return values;
-  }, [selectedYearInvoices, selectedYearPurchases]);
+  }, [economicInvoices]);
 
   const customerDistribution = useMemo(() => {
     const totals = new Map<string, number>();
@@ -316,60 +345,52 @@ function DashboardPage() {
       value,
     })).sort((a, b) => b.value - a.value);
 
-    const main = ranked.slice(0, 4);
+    const mainCustomers = ranked.slice(0, 5);
+    const otherCustomers = ranked.slice(5);
+    const otherTotal = otherCustomers.reduce(
+      (sum, customer) => sum + customer.value,
+      0,
+    );
 
-    const otherTotal = ranked
-      .slice(4)
-      .reduce((sum, customer) => sum + customer.value, 0);
+    const distribution: CustomerDistributionItem[] = [...mainCustomers];
 
     if (otherTotal > 0) {
-      main.push({
-        name: "Altri clienti",
+      distribution.push({
+        name: `Altri clienti (${otherCustomers.length})`,
         value: otherTotal,
       });
     }
 
-    return main;
+    return {
+      items: distribution,
+      total: ranked.reduce((sum, customer) => sum + customer.value, 0),
+      customerCount: ranked.length,
+    };
   }, [economicInvoices]);
 
-  const grossSales = salesTotals.gross;
+  const grossSales = customerDistribution.total;
 
   const latestInvoices = useMemo(
     () =>
-      yearInvoices
+      economicInvoices
         .slice()
         .sort((a, b) => b.issue_date.localeCompare(a.issue_date))
         .slice(0, 5),
-    [yearInvoices],
+    [economicInvoices],
   );
 
-  const dueInvoices = useMemo(() => {
-    const now = new Date();
-    const today = [
-      now.getFullYear(),
-      String(now.getMonth() + 1).padStart(2, "0"),
-      String(now.getDate()).padStart(2, "0"),
-    ].join("-");
+  const openOrders = useMemo(
+    () =>
+      periodOrders.filter(
+        (order) => (order.status ?? "").toUpperCase() !== "EVASO",
+      ),
+    [periodOrders],
+  );
 
-    return selectedYearPurchases
-      .filter(
-        (invoice) =>
-          invoice.status !== "PAGATA" && Boolean(invoice.due_date),
-      )
-      .sort((a, b) => {
-        const aDate = a.due_date ?? "9999-12-31";
-        const bDate = b.due_date ?? "9999-12-31";
-
-        return aDate.localeCompare(bDate);
-      })
-      .map((invoice) => ({
-        ...invoice,
-        overdue: Boolean(invoice.due_date && invoice.due_date < today),
-      }))
-      .slice(0, 5);
-  }, [selectedYearPurchases]);
-
-  const topCustomers = (dashboard.data?.top_customers ?? []).slice(0, 5);
+  const openOrdersTotal = openOrders.reduce(
+    (total, order) => total + Number(order.total_amount || 0),
+    0,
+  );
 
   function changeYear(nextYear: string) {
     setYear(nextYear);
@@ -382,19 +403,25 @@ function DashboardPage() {
   }
 
   function refreshDashboard() {
-    void dashboard.refetch();
     void invoices.refetch();
     void purchaseInvoices.refetch();
+    void orders.refetch();
+    void ddts.refetch();
   }
+
+  const isEconomicLoading =
+    invoices.isLoading || purchaseInvoices.isLoading;
+
+  const hasEconomicError =
+    invoices.isError || purchaseInvoices.isError;
 
   return (
     <div className="crm-dashboard">
       <div className="crm-dashboard-heading">
         <div>
-          <p className="crm-eyebrow">PEPPOL SALES ANALYTICS</p>
           <h1>Dashboard</h1>
           <p className="crm-page-description">
-            Panoramica economica e operativa della tua attività
+            Panoramica della tua attività commerciale e dei flussi fiscali
           </p>
         </div>
 
@@ -481,18 +508,15 @@ function DashboardPage() {
 
       <section className="crm-economic-section">
         <div className="crm-section-heading">
-          <div>
-            <h2>Riepilogo economico {year}</h2>
-            <p>Risultati delle fatture emesse e ricevute</p>
-          </div>
+          <h2>Riepilogo economico {year}</h2>
 
-          <div className="crm-quarter-selector" aria-label="Periodo">
+          <div className="crm-quarter-selector" aria-label="Filtro periodo">
             <button
               type="button"
               className={selectedQuarter === null ? "active" : ""}
               onClick={() => setSelectedQuarter(null)}
             >
-              Tutto l'anno
+              Anno intero
             </button>
 
             {[1, 2, 3, 4].map((quarter) => (
@@ -506,19 +530,19 @@ function DashboardPage() {
                   )
                 }
               >
-                Q{quarter}
+                {quarter}° trimestre
               </button>
             ))}
           </div>
         </div>
 
-        {invoices.isLoading || purchaseInvoices.isLoading ? (
+        {isEconomicLoading ? (
           <KpiSkeleton />
         ) : (
           <div className="crm-kpi-grid">
             <KpiCard
               label="Fatturato netto"
-              subtitle="Vendite · imponibile"
+              subtitle={`Lordo ${formatCurrency(salesTotals.gross)} · IVA ${formatCurrency(salesTotals.vat)}`}
               value={
                 invoices.isError
                   ? "—"
@@ -530,7 +554,7 @@ function DashboardPage() {
 
             <KpiCard
               label="Fatture acquisto"
-              subtitle="Costi · imponibile"
+              subtitle={`Lordo ${formatCurrency(purchaseTotals.gross)} · IVA ${formatCurrency(purchaseTotals.vat)}`}
               value={
                 purchaseInvoices.isError
                   ? "—"
@@ -541,10 +565,10 @@ function DashboardPage() {
             />
 
             <KpiCard
-              label="Margine operativo"
-              subtitle={`Saldo IVA: ${formatCurrency(vatBalance)}`}
+              label="Margine netto"
+              subtitle={`Credito IVA: ${formatCurrency(vatBalance)}`}
               value={
-                invoices.isError || purchaseInvoices.isError
+                hasEconomicError
                   ? "—"
                   : formatCurrency(operatingMargin)
               }
@@ -553,8 +577,8 @@ function DashboardPage() {
             />
 
             <KpiCard
-              label="Crediti da incassare"
-              subtitle="Residuo delle fatture di vendita"
+              label="Crediti aperti"
+              subtitle={`${openReceivables.length} fatture da incassare`}
               value={
                 invoices.isError
                   ? "—"
@@ -573,113 +597,96 @@ function DashboardPage() {
             <CardHeader className="crm-card-header">
               <div>
                 <CardTitle>Andamento fatturato {year}</CardTitle>
-                <p>Confronto mensile tra vendite e acquisti</p>
+                <p>
+                  Confronto mensile tra imponibile netto e totale lordo
+                </p>
               </div>
 
-              <span className="crm-card-period">
-                Periodo selezionato
-              </span>
+              <div className="crm-chart-legend">
+                <span>
+                  <i className="sales-net" /> Netto
+                </span>
+                <span>
+                  <i className="sales-gross" /> Lordo
+                </span>
+              </div>
             </CardHeader>
 
             <CardContent className="crm-chart-content">
-              {invoices.isLoading || purchaseInvoices.isLoading ? (
+              {invoices.isLoading ? (
                 <ChartSkeleton />
-              ) : invoices.isError || purchaseInvoices.isError ? (
+              ) : invoices.isError ? (
                 <ErrorState onRetry={refreshDashboard} />
               ) : (
-                <>
-                  <div className="crm-chart-legend">
-                    <span>
-                      <i className="sales-net" /> Vendite nette
-                    </span>
-                    <span>
-                      <i className="sales-gross" /> Vendite lorde
-                    </span>
-                    <span>
-                      <i className="purchases" /> Acquisti
-                    </span>
-                  </div>
+                <ResponsiveContainer width="100%" height={280}>
+                  <BarChart
+                    data={monthlyTrend}
+                    barGap={4}
+                    barCategoryGap="22%"
+                    margin={{
+                      top: 8,
+                      right: 8,
+                      left: 0,
+                      bottom: 4,
+                    }}
+                  >
+                    <CartesianGrid
+                      stroke="#E4E8F0"
+                      strokeDasharray="3 3"
+                      vertical={false}
+                    />
 
-                  <ResponsiveContainer width="100%" height={280}>
-                    <BarChart
-                      data={monthlyTrend}
-                      barGap={3}
-                      barCategoryGap="22%"
-                      margin={{
-                        top: 8,
-                        right: 8,
-                        left: 0,
-                        bottom: 4,
+                    <XAxis
+                      dataKey="month"
+                      tick={{
+                        fontSize: 11,
+                        fill: "#737E91",
                       }}
-                    >
-                      <CartesianGrid
-                        stroke="#E4E8F0"
-                        strokeDasharray="3 3"
-                        vertical={false}
-                      />
+                      axisLine={false}
+                      tickLine={false}
+                    />
 
-                      <XAxis
-                        dataKey="month"
-                        tick={{
-                          fontSize: 11,
-                          fill: "#737E91",
-                        }}
-                        axisLine={false}
-                        tickLine={false}
-                      />
+                    <YAxis
+                      tickFormatter={(value) =>
+                        value >= 1000
+                          ? `€${Math.round(value / 1000)}k`
+                          : `€${value}`
+                      }
+                      tick={{
+                        fontSize: 10,
+                        fill: "#737E91",
+                      }}
+                      axisLine={false}
+                      tickLine={false}
+                      width={52}
+                    />
 
-                      <YAxis
-                        tickFormatter={(value) =>
-                          value >= 1000
-                            ? `€${Math.round(value / 1000)}k`
-                            : `€${value}`
-                        }
-                        tick={{
-                          fontSize: 10,
-                          fill: "#737E91",
-                        }}
-                        axisLine={false}
-                        tickLine={false}
-                        width={52}
-                      />
+                    <RTooltip
+                      formatter={(value: number) => formatCurrency(value)}
+                      contentStyle={{
+                        border: "1px solid #D0D5E2",
+                        borderRadius: 8,
+                        fontSize: 12,
+                      }}
+                    />
 
-                      <RTooltip
-                        formatter={(value: number) =>
-                          formatCurrency(value)
-                        }
-                        contentStyle={{
-                          border: "1px solid #D0D5E2",
-                          borderRadius: 8,
-                          fontSize: 12,
-                        }}
-                      />
+                    <Bar
+                      dataKey="salesNet"
+                      name="Netto"
+                      fill="#2151DA"
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={18}
+                    />
 
-                      <Bar
-                        dataKey="salesNet"
-                        name="Vendite nette"
-                        fill="#2151DA"
-                        radius={[4, 4, 0, 0]}
-                        maxBarSize={15}
-                      />
-
-                      <Bar
-                        dataKey="salesGross"
-                        name="Vendite lorde"
-                        fill="#479E96"
-                        radius={[4, 4, 0, 0]}
-                        maxBarSize={15}
-                      />
-
-                      <Bar
-                        dataKey="purchases"
-                        name="Acquisti"
-                        fill="#D97707"
-                        radius={[4, 4, 0, 0]}
-                        maxBarSize={15}
-                      />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </>
+                    <Bar
+                      dataKey="salesGross"
+                      name="Lordo"
+                      fill="#479E96"
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={18}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
               )}
             </CardContent>
           </Card>
@@ -689,7 +696,8 @@ function DashboardPage() {
               <div>
                 <CardTitle>Distribuzione fatturato per cliente</CardTitle>
                 <p>
-                  Ripartizione del fatturato lordo nel periodo selezionato
+                  Totale lordo {formatCurrency(grossSales)} suddiviso per
+                  clienti
                 </p>
               </div>
 
@@ -709,33 +717,35 @@ function DashboardPage() {
                 <p className="crm-empty-state">
                   Impossibile caricare le fatture.
                 </p>
-              ) : customerDistribution.length === 0 ? (
+              ) : customerDistribution.items.length === 0 ? (
                 <p className="crm-empty-state">
                   Nessuna fattura emessa nel periodo selezionato.
                 </p>
               ) : (
                 <>
                   <div className="crm-donut-wrap">
-                    <ResponsiveContainer width="100%" height={220}>
+                    <ResponsiveContainer width="100%" height={176}>
                       <PieChart>
                         <Pie
-                          data={customerDistribution}
+                          data={customerDistribution.items}
                           dataKey="value"
                           nameKey="name"
-                          innerRadius={66}
-                          outerRadius={94}
-                          paddingAngle={2}
+                          innerRadius={39}
+                          outerRadius={56}
+                          paddingAngle={1}
                           stroke="#FFFFFF"
-                          strokeWidth={3}
+                          strokeWidth={2}
                         >
-                          {customerDistribution.map((customer, index) => (
-                            <Cell
-                              key={customer.name}
-                              fill={
-                                CHART_COLORS[index % CHART_COLORS.length]
-                              }
-                            />
-                          ))}
+                          {customerDistribution.items.map(
+                            (customer, index) => (
+                              <Cell
+                                key={customer.name}
+                                fill={
+                                  CHART_COLORS[index % CHART_COLORS.length]
+                                }
+                              />
+                            ),
+                          )}
                         </Pie>
 
                         <RTooltip
@@ -753,7 +763,7 @@ function DashboardPage() {
                   </div>
 
                   <div className="crm-customer-legend">
-                    {customerDistribution.map((customer, index) => {
+                    {customerDistribution.items.map((customer, index) => {
                       const share =
                         grossSales > 0
                           ? (customer.value / grossSales) * 100
@@ -764,28 +774,30 @@ function DashboardPage() {
                           className="crm-customer-legend-row"
                           key={customer.name}
                         >
-                          <span
-                            className="crm-legend-dot"
-                            style={{
-                              background:
-                                CHART_COLORS[index % CHART_COLORS.length],
-                            }}
-                          />
+                          <div className="crm-customer-legend-heading">
+                            <span className="crm-legend-customer">
+                              {customer.name}
+                            </span>
 
-                          <span className="crm-legend-customer">
-                            {customer.name}
-                          </span>
+                            <strong className="crm-legend-share">
+                              {share.toLocaleString("it-IT", {
+                                maximumFractionDigits: 1,
+                                minimumFractionDigits: 1,
+                              })}
+                              % · {formatCurrency(customer.value)}
+                            </strong>
+                          </div>
 
-                          <span className="crm-legend-share">
-                            {share.toLocaleString("it-IT", {
-                              maximumFractionDigits: 1,
-                            })}
-                            %
-                          </span>
-
-                          <strong>
-                            {formatCurrency(customer.value)}
-                          </strong>
+                          <div className="crm-customer-progress-track">
+                            <span
+                              className="crm-customer-progress-fill"
+                              style={{
+                                width: `${Math.min(100, Math.max(0, share))}%`,
+                                background:
+                                  CHART_COLORS[index % CHART_COLORS.length],
+                              }}
+                            />
+                          </div>
                         </div>
                       );
                     })}
@@ -801,7 +813,6 @@ function DashboardPage() {
             <CardHeader className="crm-card-header">
               <div>
                 <CardTitle>Ultime fatture emesse</CardTitle>
-                <p>Documenti registrati più di recente</p>
               </div>
 
               <Button
@@ -809,7 +820,7 @@ function DashboardPage() {
                 className="crm-text-link"
                 onClick={() => navigate({ to: "/sales-invoices" })}
               >
-                Tutte <ArrowRight aria-hidden />
+                Vedi tutte <ArrowRight aria-hidden />
               </Button>
             </CardHeader>
 
@@ -841,10 +852,6 @@ function DashboardPage() {
                       })
                     }
                   >
-                    <span className="crm-invoice-icon">
-                      <FileText aria-hidden />
-                    </span>
-
                     <span className="crm-invoice-info">
                       <strong>{invoice.invoice_number}</strong>
                       <span>{invoice.customer_name}</span>
@@ -870,11 +877,11 @@ function DashboardPage() {
             </CardContent>
           </Card>
 
-          <Card className="crm-card crm-side-card">
+          <Card className="crm-card crm-operations-card">
             <CardHeader className="crm-card-header">
               <div>
-                <CardTitle>Scadenze & Operatività</CardTitle>
-                <p>Fatture di acquisto non ancora pagate</p>
+                <CardTitle>Scadenze &amp; Operatività</CardTitle>
+                <p>Elementi che richiedono azione</p>
               </div>
 
               <span className="crm-heading-icon">
@@ -882,155 +889,116 @@ function DashboardPage() {
               </span>
             </CardHeader>
 
-            <CardContent className="crm-due-list">
-              {purchaseInvoices.isLoading ? (
-                <p className="crm-loading-state">
-                  Caricamento scadenze…
-                </p>
-              ) : purchaseInvoices.isError ? (
-                <p className="crm-empty-state">
-                  Impossibile caricare le fatture di acquisto.
-                </p>
-              ) : dueInvoices.length === 0 ? (
-                <p className="crm-empty-state">
-                  Nessuna scadenza registrata per le fatture non pagate.
-                </p>
-              ) : (
-                dueInvoices.map((invoice) => (
-                  <button
-                    type="button"
-                    key={invoice.id}
-                    className="crm-due-row"
-                    onClick={() =>
-                      navigate({ to: "/purchase-invoices" })
-                    }
-                  >
-                    <span
-                      className={`crm-due-indicator ${
-                        invoice.overdue
-                          ? "is-overdue"
-                          : "is-upcoming"
-                      }`}
-                    />
+            <CardContent className="crm-operations-content">
+              <div className="crm-operation-alert">
+                <div className="crm-operation-alert-heading">
+                  <span className="crm-operation-icon">
+                    <Clock3 aria-hidden />
+                  </span>
+                  <span>Crediti da incassare</span>
+                </div>
 
-                    <span className="crm-due-info">
-                      <strong>{invoice.supplier_name}</strong>
-                      <span>
-                        Fattura {invoice.invoice_number}
-                      </span>
-                      <time>
-                        Scadenza {formatDate(invoice.due_date ?? "")}
-                      </time>
-                    </span>
-
-                    <span className="crm-due-value">
+                {invoices.isLoading ? (
+                  <p className="crm-loading-state">
+                    Caricamento crediti…
+                  </p>
+                ) : invoices.isError ? (
+                  <p className="crm-empty-state">
+                    Impossibile caricare i crediti.
+                  </p>
+                ) : openReceivables.length === 0 ? (
+                  <p className="crm-operation-empty">
+                    Nessun credito aperto nel periodo selezionato.
+                  </p>
+                ) : (
+                  <>
+                    <div className="crm-operation-alert-detail">
                       <strong>
-                        {formatCurrency(invoice.gross_amount)}
+                        {openReceivables[0].invoice_number}
                       </strong>
-
-                      <span
-                        className={
-                          invoice.overdue
-                            ? "is-overdue"
-                            : "is-upcoming"
-                        }
-                      >
-                        {invoice.overdue ? "Scaduta" : "Da pagare"}
+                      <span>
+                        {openReceivables[0].customer_name}
                       </span>
-                    </span>
-                  </button>
-                ))
-              )}
+                    </div>
 
-              <Button
-                variant="outline"
-                className="crm-view-all-button"
-                onClick={() => navigate({ to: "/purchase-invoices" })}
-              >
-                Vai alle fatture di acquisto
-                <ArrowRight aria-hidden />
-              </Button>
-            </CardContent>
-          </Card>
+                    <div className="crm-operation-alert-footer">
+                      <strong>
+                        {formatCurrency(openReceivables[0].remaining)}
+                      </strong>
+                      <span>
+                        {statusLabel(openReceivables[0].status)}
+                      </span>
+                    </div>
 
-          <Card className="crm-card crm-customers-card">
-            <CardHeader className="crm-card-header">
-              <div>
-                <CardTitle>Clienti principali</CardTitle>
-                <p>Per fatturato netto nel periodo</p>
+                    <Button
+                      variant="outline"
+                      className="crm-operation-action"
+                      onClick={() => navigate({ to: "/sales-invoices" })}
+                    >
+                      Apri fatture <ArrowRight aria-hidden />
+                    </Button>
+                  </>
+                )}
               </div>
 
-              <Button
-                variant="ghost"
-                className="crm-text-link"
-                onClick={() => navigate({ to: "/customers" })}
-              >
-                Tutti <ArrowRight aria-hidden />
-              </Button>
-            </CardHeader>
+              <div className="crm-operation-metric">
+                <div className="crm-operation-metric-info">
+                  <span className="crm-operation-icon is-blue">
+                    <Truck aria-hidden />
+                  </span>
 
-            <CardContent className="crm-top-customers">
-              {dashboard.isLoading ? (
-                <p className="crm-loading-state">
-                  Caricamento clienti…
+                  <div>
+                    <strong>
+                      {ddts.isLoading
+                        ? "Caricamento DDT…"
+                        : `${periodDDTs.length} DDT registrati`}
+                    </strong>
+                    <span>Documenti di trasporto nel periodo</span>
+                  </div>
+                </div>
+
+                <Button
+                  variant="outline"
+                  className="crm-operation-action"
+                  onClick={() => navigate({ to: "/ddts" })}
+                >
+                  Apri
+                </Button>
+              </div>
+
+              <div className="crm-operation-metric">
+                <div className="crm-operation-metric-info">
+                  <span className="crm-operation-icon is-green">
+                    <ShoppingCart aria-hidden />
+                  </span>
+
+                  <div>
+                    <strong>
+                      {orders.isLoading
+                        ? "Caricamento ordini…"
+                        : `${openOrders.length} ordini clienti aperti`}
+                    </strong>
+                    <span>
+                      {orders.isError
+                        ? "Totale non disponibile"
+                        : `${formatCurrency(openOrdersTotal)} in lavorazione`}
+                    </span>
+                  </div>
+                </div>
+
+                <Button
+                  variant="outline"
+                  className="crm-operation-action"
+                  onClick={() => navigate({ to: "/orders" })}
+                >
+                  Apri
+                </Button>
+              </div>
+
+              {(ddts.isError || orders.isError) && (
+                <p className="crm-operation-warning">
+                  Alcuni dati operativi non sono disponibili.
                 </p>
-              ) : dashboard.isError ? (
-                <p className="crm-empty-state">
-                  Impossibile caricare i dati dei clienti.
-                </p>
-              ) : topCustomers.length === 0 ? (
-                <p className="crm-empty-state">
-                  Nessun cliente nel periodo selezionato.
-                </p>
-              ) : (
-                topCustomers.map((customer, index) => {
-                  const max = Math.max(
-                    ...topCustomers.map(
-                      (entry) => entry.net_revenue ?? 0,
-                    ),
-                    1,
-                  );
-
-                  return (
-                    <button
-                      type="button"
-                      key={customer.id}
-                      className="crm-top-customer-row"
-                      onClick={() =>
-                        navigate({
-                          to: "/customers/$id",
-                          params: {
-                            id: customer.id,
-                          },
-                        })
-                      }
-                    >
-                      <span className="crm-customer-rank">
-                        {String(index + 1).padStart(2, "0")}
-                      </span>
-
-                      <span className="crm-top-customer-info">
-                        <strong>{customer.name}</strong>
-
-                        <span className="crm-progress-track">
-                          <span
-                            className="crm-progress-fill"
-                            style={{
-                              width: `${Math.max(
-                                3,
-                                ((customer.net_revenue ?? 0) / max) * 100,
-                              )}%`,
-                            }}
-                          />
-                        </span>
-                      </span>
-
-                      <strong className="crm-top-customer-value">
-                        {formatCurrency(customer.net_revenue)}
-                      </strong>
-                    </button>
-                  );
-                })
               )}
             </CardContent>
           </Card>
@@ -1051,7 +1019,7 @@ function KpiCard({
   subtitle: string;
   value: string;
   tone: "blue" | "orange" | "green" | "violet";
-  icon: typeof TrendingUp;
+  icon: LucideIcon;
 }) {
   return (
     <Card className={`crm-kpi-card tone-${tone}`}>
@@ -1081,10 +1049,12 @@ function statusLabel(status: string) {
   return labels[status] ?? status.replaceAll("_", " ").toLowerCase();
 }
 
-function formatDate(value: string) {
+function formatDate(value: string | null | undefined) {
   if (!value) return "Data non disponibile";
 
   const date = new Date(`${value.slice(0, 10)}T12:00:00`);
+
+  if (Number.isNaN(date.getTime())) return "Data non disponibile";
 
   return new Intl.DateTimeFormat("it-IT", {
     day: "2-digit",
