@@ -614,7 +614,7 @@
 .crm-distribution-content {
   display: grid;
   min-width: 0;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr);
   align-items: center;
   gap: 20px;
   padding: 0 20px 20px !important;
@@ -622,8 +622,8 @@
 
 .crm-donut-wrap {
   position: relative;
-  width: 176px;
-  height: 176px;
+  width: 220px;
+  height: 220px;
   min-width: 0;
   margin: 0 auto;
 }
@@ -639,11 +639,11 @@
 }
 
 .crm-donut-center strong {
-  max-width: 82%;
+  max-width: 90%;
   overflow-wrap: anywhere;
   color: #121c2c;
   font-family: "Alata", sans-serif;
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 400;
   letter-spacing: -0.025em;
   text-align: center;
@@ -1186,7 +1186,7 @@
   }
 
   .crm-distribution-content {
-    grid-template-columns: minmax(176px, 1fr) minmax(0, 2fr);
+    grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr);
     gap: 12px;
     padding-inline: 12px !important;
   }
