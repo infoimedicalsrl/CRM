@@ -5,13 +5,11 @@ import {
   RefreshCw,
   Search,
   Link2,
-  CheckCircle2,
   PencilLine,
   X,
   Unlink,
   Save,
   Upload,
-  FileSpreadsheet,
   FileText,
   Plus,
   ArrowUp,
@@ -20,7 +18,6 @@ import {
   ReceiptText,
   Wallet,
   Clock3,
-  Download,
 } from "lucide-react";
 
 import { PageHeader } from "@/components/app/page-header";
@@ -1008,12 +1005,45 @@ function SalesInvoicesPage() {
                         )}
 
                         {linked && (
-                          <span
-                            title="Incasso collegato"
-                            className="inline-flex size-8 items-center justify-center rounded text-[#006A63]"
-                          >
-                            <CheckCircle2 className="size-4" />
-                          </span>
+                          <div className="flex flex-col items-end gap-2">
+                            {invoice.linked_movements.map((movement) => (
+                              <div
+                                key={movement.id}
+                                className="flex flex-wrap items-center justify-end gap-1"
+                              >
+                                <span className="mr-1 text-xs text-[#006A63]">
+                                  {formatDate(movement.booking_date)} · {eur(movement.amount)}
+                                </span>
+
+                                <button
+                                  type="button"
+                                  title="Modifica incasso"
+                                  aria-label="Modifica incasso"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setEditMovement({ ...movement });
+                                  }}
+                                  className="inline-flex size-8 items-center justify-center rounded text-[#0037B0] transition hover:bg-[#DCE1FF]"
+                                >
+                                  <PencilLine className="size-4" />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  title="Scollega incasso"
+                                  aria-label="Scollega incasso"
+                                  disabled={busy}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    void unlink(invoice.id, movement);
+                                  }}
+                                  className="inline-flex size-8 items-center justify-center rounded text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+                                >
+                                  <Unlink className="size-4" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
                         )}
                       </div>
                     </td>
