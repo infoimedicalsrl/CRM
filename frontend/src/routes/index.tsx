@@ -724,14 +724,14 @@ function DashboardPage() {
               ) : (
                 <>
                   <div className="crm-donut-wrap">
-                    <ResponsiveContainer width="100%" height={176}>
+                                       <ResponsiveContainer width="100%" height={220}>
                       <PieChart>
                         <Pie
                           data={customerDistribution.items}
                           dataKey="value"
                           nameKey="name"
-                          innerRadius={39}
-                          outerRadius={56}
+                          innerRadius={66}
+                          outerRadius={96}
                           paddingAngle={1}
                           stroke="#FFFFFF"
                           strokeWidth={2}
@@ -747,12 +747,6 @@ function DashboardPage() {
                             ),
                           )}
                         </Pie>
-
-                        <RTooltip
-                          formatter={(value: number) =>
-                            formatCurrency(value)
-                          }
-                        />
                       </PieChart>
                     </ResponsiveContainer>
 
