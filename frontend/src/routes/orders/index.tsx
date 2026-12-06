@@ -1,4 +1,3 @@
-
 import { useMemo, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -43,6 +42,9 @@ import {
   humanizeError,
   postFilesInBatches,
 } from "@/services/api";
+
+const PAGE_SIZE = 10;
+
 const materialIconMap: Record<string, LucideIcon> = {
   search: Search,
   upload_file: Upload,
@@ -74,7 +76,6 @@ function MaterialIcon({
     />
   );
 }
- 
 
 function getStatusConfig(status?: string) {
   if (status === "EVASO") {
@@ -359,10 +360,10 @@ function OrdersPage() {
     setSelectedOrders([]);
   }
 
-return (
+  return (
     <>
       <style>
-                 {`
+        {`
           @import url('https://fonts.googleapis.com/css2?family=Alata&family=Instrument+Sans:wght@400;500;600;700&family=Red+Hat+Mono:wght@400;500&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap');
 
           .material-symbols-outlined {
@@ -1147,6 +1148,7 @@ return (
     </>
   );
 }
+
 export const Route = createFileRoute("/orders/")({
   component: OrdersPage,
 });
