@@ -1,3 +1,4 @@
+
 import { useMemo, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -43,7 +44,13 @@ import {
   postFilesInBatches,
 } from "@/services/api";
 
+import { getCustomers } from "@/services/customers";
+import { formatCurrency, formatDate } from "@/lib/format";
+import type { Order } from "@/types";
+
 const PAGE_SIZE = 10;
+
+type OrderTab = "all" | "open" | "closed";
 
 const materialIconMap: Record<string, LucideIcon> = {
   search: Search,
@@ -678,7 +685,10 @@ function OrdersPage() {
                   </span>
 
                   <div className="relative flex items-center">
-                    <MaterialIcon className="pointer-events-none absolute left-3 text-[18px] text-[#434655]" name="search" />
+                    <MaterialIcon
+                      className="pointer-events-none absolute left-3 text-[18px] text-[#434655]"
+                      name="search"
+                    />
 
                     <input
                       id="order-search"
