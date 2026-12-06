@@ -510,19 +510,20 @@ function OrderDetailPage() {
     customer?.peppol_endpoint ??
     "—";
 
+   const composedAddress = [
+    customer?.street,
+    customer?.postal_code,
+    customer?.city,
+    customer?.province ? `(${customer.province})` : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   const deliveryAddress =
     extra?.delivery_address ??
     customer?.delivery_address ??
     customer?.address ??
-    [
-      customer?.street,
-      customer?.postal_code,
-      customer?.city,
-      customer?.province ? `(${customer.province})` : null,
-    ]
-      .filter(Boolean)
-      .join(" ") ||
-    "Non disponibile";
+    (composedAddress || "Non disponibile");
 
   const requestedDelivery =
     extra?.delivery_due_date ??
