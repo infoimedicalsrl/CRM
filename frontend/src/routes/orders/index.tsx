@@ -344,9 +344,9 @@ function OrdersPage() {
     setSelectedOrders([]);
   }
 
-  return (
-        <style>
-        {`
+return (
+    <>
+      <style>
           @import url('https://fonts.googleapis.com/css2?family=Alata&family=Instrument+Sans:wght@400;500;600;700&family=Red+Hat+Mono:wght@400;500&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap');
 
           .material-symbols-outlined {
