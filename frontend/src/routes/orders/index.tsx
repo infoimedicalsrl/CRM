@@ -53,7 +53,8 @@ function MaterialIcon({
   return (
     <span
       aria-hidden="true"
-      className={`material-symbols-outlined inline-block select-none ${className}`}
+      translate="no"
+      className={`material-symbols-outlined notranslate inline-block shrink-0 select-none ${className}`}
     >
       {name}
     </span>
@@ -344,17 +345,16 @@ function OrdersPage() {
   }
 
   return (
-    <>
-      <style>
+        <style>
         {`
-          @import url('https://fonts.googleapis.com/css2?family=Alata&family=Instrument+Sans:wght@400;500;600;700&family=Red+Hat+Mono:wght@400;500&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap');
+          @import url('https://fonts.googleapis.com/css2?family=Alata&family=Instrument+Sans:wght@400;500;600;700&family=Red+Hat+Mono:wght@400;500&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap');
 
           .material-symbols-outlined {
-            font-family: 'Material Symbols Outlined';
-            font-weight: normal;
+            font-family: 'Material Symbols Outlined' !important;
+            font-weight: 400;
             font-style: normal;
             font-size: 1em;
-            line-height: 1;
+            line-height: 1 !important;
             letter-spacing: normal;
             text-transform: none;
             display: inline-block;
@@ -363,7 +363,9 @@ function OrdersPage() {
             direction: ltr;
             font-feature-settings: 'liga';
             -webkit-font-feature-settings: 'liga';
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
             -webkit-font-smoothing: antialiased;
+            vertical-align: middle;
           }
 
           .orders-reference-page {
@@ -378,6 +380,7 @@ function OrdersPage() {
             font-family: 'Red Hat Mono', monospace;
           }
         `}
+      </style>
       </style>
 
       <main className="orders-reference-page mx-auto flex w-full max-w-[1440px] flex-col gap-6 p-6 text-[#121C2C]">
