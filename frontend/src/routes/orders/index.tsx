@@ -74,19 +74,7 @@ function MaterialIcon({
     />
   );
 }
-  name: string;
-  className?: string;
-}) {
-  return (
-    <span
-      aria-hidden="true"
-      translate="no"
-      className={`material-symbols-outlined notranslate inline-block shrink-0 select-none ${className}`}
-    >
-      {name}
-    </span>
-  );
-}
+ 
 
 function getStatusConfig(status?: string) {
   if (status === "EVASO") {
