@@ -2,7 +2,20 @@
 import { useMemo, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-
+import {
+  Search,
+  Upload,
+  X,
+  ReceiptText,
+  ChartNoAxesCombined,
+  Truck,
+  Package,
+  Pencil,
+  Trash2,
+  ChevronLeft,
+  ChevronRight,
+  type LucideIcon,
+} from "lucide-react";
 import { ExportMenu } from "@/components/app/export-menu";
 import { OrderEditDialog } from "@/components/app/order-edit-dialog";
 
@@ -30,23 +43,37 @@ import {
   humanizeError,
   postFilesInBatches,
 } from "@/services/api";
-
-import { getCustomers } from "@/services/customers";
-import { formatCurrency, formatDate } from "@/lib/format";
-import type { Order } from "@/types";
-
-export const Route = createFileRoute("/orders/")({
-  component: OrdersPage,
-});
-
-const PAGE_SIZE = 6;
-
-type OrderTab = "all" | "open" | "closed";
+const materialIconMap: Record<string, LucideIcon> = {
+  search: Search,
+  upload_file: Upload,
+  close: X,
+  receipt_long: ReceiptText,
+  analytics: ChartNoAxesCombined,
+  local_shipping: Truck,
+  inventory_2: Package,
+  edit: Pencil,
+  delete: Trash2,
+  chevron_left: ChevronLeft,
+  chevron_right: ChevronRight,
+};
 
 function MaterialIcon({
   name,
   className = "",
 }: {
+  name: string;
+  className?: string;
+}) {
+  const Icon = materialIconMap[name] ?? Search;
+
+  return (
+    <Icon
+      aria-hidden="true"
+      className={`inline-block h-[1em] w-[1em] shrink-0 ${className}`}
+      strokeWidth={2}
+    />
+  );
+}
   name: string;
   className?: string;
 }) {
