@@ -1,28 +1,27 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowRight,
-  CalendarDays,
   CheckCircle2,
   Clock3,
-  Download,
-  FileCode2,
   FileText,
   Pencil,
-  ReceiptText,
   RotateCcw,
   Trash2,
   Truck,
   Package,
-  type LucideIcon,
+  ReceiptText,
+  FileCode2,
 } from "lucide-react";
 
 import { OrderEditDialog } from "@/components/app/order-edit-dialog";
-import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+
 import {
   AlertDialog,
   AlertDialogAction,
@@ -43,179 +42,370 @@ import {
 } from "@/services/orders";
 
 import { humanizeError } from "@/services/api";
-import {
-  formatCurrency,
-  formatDate,
-  formatNumber,
-} from "@/lib/format";
-
-import type {
-  DeliverySummaryLine,
-  Order,
-  OrderLine,
-} from "@/types";
+import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
+import type { OrderLine } from "@/types";
 
 export const Route = createFileRoute("/orders/$id")({
   component: OrderDetailPage,
 });
 
-const iconMap: Record<string, LucideIcon> = {
-  package: Package,
-  truck: Truck,
-  receipt: ReceiptText,
-  file: FileText,
-  download: Download,
-  edit: Pencil,
-  restore: RotateCcw,
-  delete: Trash2,
-  back: ArrowLeft,
+const C = {
+  background: "#F4F6FB",
+  surface: "#FFFFFF",
+  surfaceLow: "#F0F3FF",
+  surfaceContainer: "#E7EEFF",
+  text: "#121C2C",
+  muted: "#434655",
+  outline: "#D0D5E2",
+  primary: "#0037B0",
+  primaryContainer: "#DCE1FF",
+  secondary: "#006A63",
+  secondaryContainer: "#99EFE5",
+  tertiary: "#6B3700",
+  tertiaryContainer: "#FFDCC3",
+  error: "#BA1A1A",
+  errorContainer: "#FFDAD6",
 };
 
-function MaterialIcon({
-  name,
-  className = "",
-}: {
-  name: string;
-  className?: string;
-}) {
-  const Icon = iconMap[name] ?? FileText;
+const labelStyle: React.CSSProperties = {
+  display: "block",
+  color: C.muted,
+  fontSize: 11,
+  lineHeight: "14px",
+  fontWeight: 500,
+  letterSpacing: "0.2px",
+};
 
-  return (
-    <Icon
-      aria-hidden="true"
-      className={`inline-block h-[1em] w-[1em] shrink-0 ${className}`}
-      strokeWidth={2}
-    />
-  );
-}
+const valueStyle: React.CSSProperties = {
+  color: C.text,
+  fontSize: 14,
+  lineHeight: "20px",
+};
+
+const cardStyle: React.CSSProperties = {
+  background: C.surface,
+  border: `1px solid ${C.outline}`,
+  borderRadius: 8,
+};
+
+const smallButtonStyle: React.CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: 8,
+  minHeight: 38,
+  padding: "8px 14px",
+  border: `1px solid ${C.outline}`,
+  borderRadius: 6,
+  background: C.surface,
+  color: C.text,
+  fontSize: 13,
+  fontWeight: 500,
+  whiteSpace: "nowrap",
+};
+
+type ExtraOrderFields = {
+  customer?: {
+    id?: number;
+    name?: string;
+    vat_number?: string | null;
+    peppol_endpoint?: string | null;
+    address?: string | null;
+    street?: string | null;
+    city?: string | null;
+    postal_code?: string | null;
+    province?: string | null;
+    delivery_address?: string | null;
+    codice_univoco?: string | null;
+    recipient_code?: string | null;
+  };
+  cig?: string | null;
+  delivery_address?: string | null;
+  delivery_due_date?: string | null;
+  requested_delivery_date?: string | null;
+  source_file?: string | null;
+};
 
 function OrderStatusBadge({ status }: { status?: string }) {
-  const config =
-    status === "EVASO"
-      ? {
-          label: "Evaso",
-          className: "bg-[#99EFE5] text-[#00201D]",
-          dot: "bg-[#006A63]",
-        }
-      : status === "PARZIALE"
-        ? {
-            label: "Parzialmente evaso",
-            className: "bg-[#FFDCC3] text-[#2F1500]",
-            dot: "bg-[#D97707]",
-          }
-        : {
-            label: "Da evadere",
-            className: "bg-[#E7EEFF] text-[#434655]",
-            dot: "bg-[#747686]",
-          };
+  const isComplete = status === "EVASO";
+  const isPartial = status === "PARZIALE";
+
+  const background = isComplete
+    ? C.secondaryContainer
+    : isPartial
+      ? C.tertiaryContainer
+      : C.surfaceContainer;
+
+  const color = isComplete
+    ? "#00201D"
+    : isPartial
+      ? C.tertiary
+      : C.muted;
+
+  const label = isComplete
+    ? "Evaso"
+    : isPartial
+      ? "Parzialmente evaso"
+      : "Da evadere";
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium leading-[14px] tracking-[0.2px] ${config.className}`}
+      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1"
+      style={{
+        background,
+        color,
+        fontSize: 11,
+        lineHeight: "16px",
+        fontWeight: 600,
+      }}
     >
-      <span className={`h-2 w-2 rounded-full ${config.dot}`} />
-      {config.label}
+      {isComplete ? (
+        <CheckCircle2 size={13} />
+      ) : (
+        <Clock3 size={13} />
+      )}
+      {label}
     </span>
   );
 }
 
-function DeliveryStatusBadge({ status }: { status?: string }) {
-  const config: Record<
-    string,
-    { label: string; className: string; dot: string }
-  > = {
-    NON_CONSEGNATO: {
-      label: "Non evaso",
-      className: "bg-[#E7EEFF] text-[#434655]",
-      dot: "bg-[#747686]",
-    },
-    PARZIALMENTE_CONSEGNATO: {
-      label: "Parziale",
-      className: "bg-[#FFDCC3] text-[#2F1500]",
-      dot: "bg-[#D97707]",
-    },
-    COMPLETAMENTE_CONSEGNATO: {
-      label: "Evaso",
-      className: "bg-[#99EFE5] text-[#00201D]",
-      dot: "bg-[#006A63]",
-    },
-    SOVRACONSEGNATO: {
-      label: "Sovraconsegnato",
-      className: "bg-[#FFDCC3] text-[#2F1500]",
-      dot: "bg-[#D97707]",
-    },
-  };
+function DeliveryLineStatus({
+  ordered,
+  delivered,
+}: {
+  ordered: number;
+  delivered: number;
+}) {
+  const complete = ordered > 0 && delivered >= ordered;
+  const partial = delivered > 0 && delivered < ordered;
 
-  const current =
-    config[status ?? "NON_CONSEGNATO"] ?? config.NON_CONSEGNATO;
+  const label = complete
+    ? "Evaso"
+    : partial
+      ? "Parziale"
+      : "Non evaso";
+
+  const background = complete
+    ? C.secondaryContainer
+    : partial
+      ? C.tertiaryContainer
+      : C.surfaceContainer;
+
+  const color = complete
+    ? "#00201D"
+    : partial
+      ? C.tertiary
+      : C.muted;
+
+  const dot = complete
+    ? C.secondary
+    : partial
+      ? "#D97707"
+      : "#747686";
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 ${current.className}`}
+      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1"
+      style={{
+        background,
+        color,
+        fontSize: 11,
+        lineHeight: "14px",
+        fontWeight: 500,
+      }}
     >
-      <span className={`h-2 w-2 rounded-full ${current.dot}`} />
-      <span className="text-[11px] font-medium leading-[14px]">
-        {current.label}
-      </span>
+      <span
+        className="inline-block size-2 rounded-full"
+        style={{ background: dot }}
+      />
+      {label}
     </span>
   );
 }
 
-function DeliveryLineControl({
-  line,
+function DeliveryQuantityControl({
+  ordered,
+  delivered,
+  unit,
+  manualQuantity,
   saving,
   onSave,
 }: {
-  line: DeliverySummaryLine;
+  ordered: number;
+  delivered: number;
+  unit?: string | null;
+  manualQuantity?: number | null;
   saving: boolean;
   onSave: (quantity: number | null) => void;
 }) {
-  const [value, setValue] = useState(
-    String(line.delivered_quantity ?? 0),
-  );
+  const [value, setValue] = useState(String(delivered ?? 0));
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
-    setValue(String(line.delivered_quantity ?? 0));
-  }, [line.delivered_quantity]);
+    setValue(String(delivered ?? 0));
+  }, [delivered]);
 
-  const quantity = Number(value);
-  const valid = Number.isFinite(quantity) && quantity >= 0;
+  const normalizedUnit =
+    (unit ?? "").toUpperCase() === "C62"
+      ? "PZ"
+      : (unit ?? "").toUpperCase();
+
+  const percentage =
+    ordered > 0
+      ? Math.min(100, Math.max(0, (delivered / ordered) * 100))
+      : 0;
+
+  const complete = ordered > 0 && delivered >= ordered;
+  const partial = delivered > 0 && delivered < ordered;
+
+  const progressColor = complete
+    ? C.secondary
+    : partial
+      ? "#D97707"
+      : "#747686";
+
+  const parsed = Number(value);
+  const valid = Number.isFinite(parsed) && parsed >= 0;
 
   return (
-    <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
-      <Input
-        className="h-7 w-[68px] rounded border-[#D0D5E2] bg-white px-2 text-right text-xs"
-        type="number"
-        min="0"
-        step="0.01"
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
-        disabled={saving}
-        aria-label="Quantità consegnata"
-      />
+    <div className="flex min-w-[145px] flex-col items-end gap-1.5">
+      {!editing ? (
+        <>
+          <span
+            className="font-semibold tabular-nums"
+            style={{
+              color: complete
+                ? C.secondary
+                : partial
+                  ? C.tertiary
+                  : C.muted,
+              fontSize: 13,
+            }}
+          >
+            {formatNumber(delivered)} / {formatNumber(ordered)}{" "}
+            {normalizedUnit}
+          </span>
 
-      <Button
-        type="button"
-        size="sm"
-        disabled={saving || !valid}
-        onClick={() => onSave(quantity)}
-        className="h-7 rounded bg-[#0037B0] px-2 text-[11px] text-white hover:bg-[#002B8A]"
-      >
-        Salva
-      </Button>
+          <div
+            className="h-1.5 w-24 overflow-hidden rounded-full"
+            style={{ background: C.surfaceContainer }}
+          >
+            <div
+              className="h-full rounded-full"
+              style={{
+                width: `${percentage}%`,
+                background: progressColor,
+              }}
+            />
+          </div>
 
-      {line.manual_delivered_quantity != null && (
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={saving}
-          onClick={() => onSave(null)}
-          className="h-7 px-2 text-[11px] text-[#434655]"
-        >
-          Usa DDT
-        </Button>
+          <button
+            type="button"
+            className="text-xs underline"
+            style={{ color: C.primary }}
+            onClick={() => setEditing(true)}
+          >
+            Modifica quantità
+          </button>
+        </>
+      ) : (
+        <div className="flex min-w-[190px] flex-col items-end gap-2">
+          <div className="flex items-center gap-2">
+            <Input
+              type="number"
+              min="0"
+              step="0.01"
+              className="h-8 w-24 text-right"
+              value={value}
+              disabled={saving}
+              aria-label="Quantità evasa"
+              onChange={(event) => setValue(event.target.value)}
+            />
+            <Button
+              size="sm"
+              className="h-8"
+              disabled={saving || !valid}
+              onClick={() => {
+                onSave(parsed);
+                setEditing(false);
+              }}
+            >
+              Salva
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-1">
+            <button
+              type="button"
+              className="text-xs underline"
+              style={{ color: C.muted }}
+              disabled={saving}
+              onClick={() => {
+                onSave(0);
+                setEditing(false);
+              }}
+            >
+              Azzera
+            </button>
+            <button
+              type="button"
+              className="text-xs underline"
+              style={{ color: C.muted }}
+              disabled={saving}
+              onClick={() => {
+                onSave(ordered);
+                setEditing(false);
+              }}
+            >
+              Completo
+            </button>
+            {manualQuantity != null && (
+              <button
+                type="button"
+                className="text-xs underline"
+                style={{ color: C.muted }}
+                disabled={saving}
+                onClick={() => {
+                  onSave(null);
+                  setEditing(false);
+                }}
+              >
+                Usa DDT
+              </button>
+            )}
+            <button
+              type="button"
+              className="text-xs underline"
+              style={{ color: C.error }}
+              onClick={() => {
+                setValue(String(delivered));
+                setEditing(false);
+              }}
+            >
+              Annulla
+            </button>
+          </div>
+        </div>
       )}
+    </div>
+  );
+}
+
+function DetailField({
+  label,
+  children,
+  className = "",
+}: {
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={`flex min-w-0 flex-col gap-1 pt-2 ${className}`}>
+      <span style={labelStyle}>{label}</span>
+      <span className="break-words" style={valueStyle}>
+        {children}
+      </span>
     </div>
   );
 }
@@ -235,7 +425,9 @@ function OrderDetailPage() {
     retry: false,
   });
 
-  const order = q.data;
+  const o = q.data;
+
+  const extra = o as (typeof o & ExtraOrderFields) | undefined;
 
   const preview = useQuery({
     queryKey: ["orders", id, "restore-preview"],
@@ -255,7 +447,6 @@ function OrderDetailPage() {
         queryClient.invalidateQueries({ queryKey: ["customers"] }),
         queryClient.invalidateQueries({ queryKey: ["analytics"] }),
       ]);
-
       setRestoreOpen(false);
     },
   });
@@ -268,7 +459,6 @@ function OrderDetailPage() {
       lineId: number;
       quantity: number | null;
     }) => updateOrderDeliveryLine(id, lineId, quantity),
-
     onSuccess: async () => {
       await Promise.all([
         q.refetch(),
@@ -281,7 +471,6 @@ function OrderDetailPage() {
 
   const remove = useMutation({
     mutationFn: () => deleteOrder(id),
-
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["orders"] }),
@@ -290,622 +479,659 @@ function OrderDetailPage() {
         queryClient.invalidateQueries({ queryKey: ["customers"] }),
         queryClient.invalidateQueries({ queryKey: ["analytics"] }),
       ]);
-
       navigate({ to: "/orders" });
     },
   });
 
+  const delivery = o?.delivery;
+
+  const deliveryByLine = useMemo(() => {
+    const map = new Map<number, (typeof delivery.lines)[number]>();
+
+    delivery?.lines.forEach((line) => {
+      map.set(line.order_line_id, line);
+    });
+
+    return map;
+  }, [delivery]);
+
+  const customer = extra?.customer;
+  const customerName =
+    o?.customer_name ?? customer?.name ?? "Cliente non disponibile";
+
+  const customerVat =
+    o?.customer_vat ??
+    customer?.vat_number ??
+    "—";
+
+  const endpoint =
+    customer?.codice_univoco ??
+    customer?.recipient_code ??
+    customer?.peppol_endpoint ??
+    "—";
+
+  const deliveryAddress =
+    extra?.delivery_address ??
+    customer?.delivery_address ??
+    customer?.address ??
+    [
+      customer?.street,
+      customer?.postal_code,
+      customer?.city,
+      customer?.province ? `(${customer.province})` : null,
+    ]
+      .filter(Boolean)
+      .join(" ") ||
+    "Non disponibile";
+
+  const requestedDelivery =
+    extra?.delivery_due_date ??
+    extra?.requested_delivery_date ??
+    null;
+
+  const cig = extra?.cig;
+
+  const getDeliveryLine = (line: OrderLine) =>
+    deliveryByLine.get(line.id);
+
   if (q.isLoading) {
     return (
-      <div className="orders-detail-page mx-auto flex w-full max-w-[1440px] flex-col gap-5 p-6">
-        <div className="h-8 w-64 animate-pulse rounded bg-[#E7EEFF]" />
-        <div className="h-40 animate-pulse rounded-md bg-[#E7EEFF]" />
-        <div className="h-72 animate-pulse rounded-md bg-[#E7EEFF]" />
+      <div className="space-y-4">
+        <div className="h-8 w-64 animate-pulse rounded" style={{ background: C.surfaceContainer }} />
+        <div className="h-36 animate-pulse rounded-lg" style={{ background: C.surfaceContainer }} />
+        <div className="h-72 animate-pulse rounded-lg" style={{ background: C.surfaceContainer }} />
       </div>
     );
   }
 
-  if (q.isError || !order) {
+  if (q.isError || !o) {
     return (
-      <div className="orders-detail-page mx-auto flex w-full max-w-[1440px] flex-col items-center gap-3 p-10 text-center">
-        <Package className="h-10 w-10 text-[#747686]" />
-        <h1 className="text-lg font-semibold text-[#121C2C]">
-          Ordine non trovato
-        </h1>
-        <p className="text-sm text-[#434655]">
-          Non è stato possibile recuperare i dati dell&apos;ordine.
-        </p>
-        <Button asChild variant="outline">
-          <Link to="/orders">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Torna agli ordini
-          </Link>
-        </Button>
-      </div>
+      <Card>
+        <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
+          <Package className="size-9 text-muted-foreground" />
+          <p className="font-semibold">Ordine non trovato</p>
+          <p className="text-sm text-muted-foreground">
+            Non è stato possibile recuperare i dati dell&apos;ordine.
+          </p>
+          <Button asChild variant="outline">
+            <Link to="/orders">
+              <ArrowLeft className="size-4" />
+              Torna agli ordini
+            </Link>
+          </Button>
+        </CardContent>
+      </Card>
     );
-  }
-
-  const lines: OrderLine[] = order.lines ?? [];
-  const deliveryLines = order.delivery?.lines ?? [];
-  const ddts = order.delivery?.ddts ?? [];
-
-  const totalOrdered = order.delivery?.ordered_quantity ?? 0;
-  const totalDelivered = order.delivery?.delivered_quantity ?? 0;
-
-  const deliveryPercentage =
-    totalOrdered > 0
-      ? Math.min(100, (totalDelivered / totalOrdered) * 100)
-      : 0;
-
-  const currency = order.currency ?? "EUR";
-
-  function saveDeliveryQuantity(
-    lineId: number,
-    quantity: number | null,
-  ) {
-    deliveryUpdate.mutate({
-      lineId,
-      quantity,
-    });
   }
 
   return (
-    <>
-      <style>
-        {`
-          @import url('https://fonts.googleapis.com/css2?family=Alata&family=Instrument+Sans:wght@400;500;600;700&family=Red+Hat+Mono:wght@400;500&display=swap');
-
-          .orders-detail-page {
-            font-family: 'Instrument Sans', sans-serif;
-            color: #121C2C;
-          }
-
-          .orders-detail-page .orders-display-font {
-            font-family: 'Alata', sans-serif;
-          }
-
-          .orders-detail-page .orders-mono-font {
-            font-family: 'Red Hat Mono', monospace;
-          }
-        `}
-      </style>
-
-      <main className="orders-detail-page mx-auto flex w-full max-w-[1440px] flex-col gap-6 p-6">
-        {/* Intestazione ordine */}
-
-        <section className="flex flex-col gap-4">
+    <div
+      className="mx-auto flex w-full max-w-[1440px] flex-col gap-6"
+      style={{ color: C.text }}
+    >
+      {/* Intestazione e navigazione */}
+      <section className="flex flex-col gap-3">
+        <div>
           <Link
             to="/orders"
-            className="inline-flex w-fit items-center gap-1.5 text-[13px] font-medium leading-[18px] text-[#0037B0] transition hover:underline"
+            className="inline-flex items-center gap-1.5 hover:underline"
+            style={{
+              color: C.primary,
+              fontSize: 13,
+              fontWeight: 500,
+            }}
           >
-            <ArrowLeft className="h-4 w-4" />
+            <ArrowLeft size={16} />
             Torna a Ordini Clienti
           </Link>
+        </div>
 
-          <div className="flex flex-col justify-between gap-4 xl:flex-row xl:items-center">
-            <div className="flex flex-col gap-2">
-              <div className="flex flex-wrap items-center gap-3">
-                <h1 className="orders-display-font text-[28px] font-normal leading-9 tracking-[-0.25px] text-[#121C2C]">
-                  Ordine {order.order_number}
-                </h1>
-
-                <OrderStatusBadge status={order.status} />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-sm leading-5 text-[#434655]">
-                <CalendarDays className="h-4 w-4" />
-                <span>Emesso il {formatDate(order.order_date)}</span>
-                <span className="text-[#747686]">·</span>
-                <span>
-                  {order.customer_name ?? "Cliente non disponibile"}
-                </span>
-              </div>
-            </div>
-
+        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+          <div className="flex min-w-0 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled
-                title="Il download diretto dell'XML non è disponibile."
-                className="h-10 rounded border-[#D0D5E2] bg-white text-[13px] text-[#434655]"
+              <h1
+                className="break-words"
+                style={{
+                  color: C.text,
+                  fontSize: 28,
+                  lineHeight: "36px",
+                  fontWeight: 400,
+                  letterSpacing: "-0.25px",
+                }}
               >
-                <Download className="mr-2 h-4 w-4" />
-                Scarica XML
-              </Button>
-
-              <Button
-                type="button"
-                variant="outline"
-                disabled
-                title="La creazione della fattura da questa schermata non è disponibile."
-                className="h-10 rounded border-[#D0D5E2] bg-white text-[13px] text-[#006A63]"
-              >
-                <ReceiptText className="mr-2 h-4 w-4" />
-                Crea fattura
-              </Button>
-
-              <Button
-                type="button"
-                disabled
-                title="La generazione del DDT da questa schermata non è disponibile."
-                className="h-10 rounded bg-[#0037B0] px-4 text-[13px] text-white hover:bg-[#002B8A]"
-              >
-                <Truck className="mr-2 h-4 w-4" />
-                Genera DDT
-              </Button>
-
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setEditOpen(true)}
-                className="h-10 rounded border-[#D0D5E2] bg-white text-[13px] text-[#434655]"
-              >
-                <Pencil className="mr-2 h-4 w-4" />
-                Modifica
-              </Button>
-
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setRestoreOpen(true)}
-                className="h-10 rounded border-[#D0D5E2] bg-white text-[13px] text-[#434655]"
-              >
-                <RotateCcw className="mr-2 h-4 w-4" />
-                Ripristina da XML
-              </Button>
-
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setDeleteOpen(true)}
-                className="h-10 rounded border-[#FFDAD6] bg-white text-[13px] text-[#BA1A1A] hover:bg-[#FFF0EE]"
-              >
-                <Trash2 className="mr-2 h-4 w-4" />
-                Elimina
-              </Button>
+                Ordine {o.order_number}
+              </h1>
+              <OrderStatusBadge status={o.status} />
             </div>
+
+            <span
+              className="tabular-nums"
+              style={{
+                color: C.muted,
+                fontSize: 14,
+                lineHeight: "20px",
+              }}
+            >
+              Emesso il {formatDate(o.order_date)}
+            </span>
           </div>
-        </section>
 
-        {/* Cliente e destinazione */}
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              style={smallButtonStyle}
+              onClick={() => setEditOpen(true)}
+            >
+              <Pencil size={16} />
+              Modifica
+            </button>
 
-        <article className="flex flex-col gap-4 rounded-md border border-[#D0D5E2] bg-white p-5">
-          <header className="flex items-center justify-between gap-2">
-            <h2 className="text-[15px] font-semibold leading-5 text-[#121C2C]">
-              Cliente e Destinazione
+            <button
+              type="button"
+              style={smallButtonStyle}
+              onClick={() => setRestoreOpen(true)}
+            >
+              <RotateCcw size={16} />
+              Ripristina da XML
+            </button>
+
+            <button
+              type="button"
+              style={{
+                ...smallButtonStyle,
+                color: C.error,
+              }}
+              onClick={() => setDeleteOpen(true)}
+            >
+              <Trash2 size={16} />
+              Elimina
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Scheda cliente e destinazione: tutta larghezza */}
+      <article
+        className="flex flex-col gap-4 p-6"
+        style={cardStyle}
+      >
+        <header className="flex items-center justify-between gap-2">
+          <h2 style={{ fontSize: 15, lineHeight: "20px", fontWeight: 600 }}>
+            Cliente e Destinazione
+          </h2>
+          {o.customer_id && (
+            <Link
+              to="/customers/$id"
+              params={{ id: String(o.customer_id) }}
+              className="inline-flex shrink-0 items-center gap-1 hover:underline"
+              style={{
+                color: C.primary,
+                fontSize: 13,
+                fontWeight: 500,
+              }}
+            >
+              Scheda
+              <ArrowRight size={16} />
+            </Link>
+          )}
+        </header>
+
+        <div
+          className="grid grid-cols-1 gap-4 border-t pt-3 sm:grid-cols-2 lg:grid-cols-12"
+          style={{ borderColor: C.outline }}
+        >
+          <DetailField label="Ragione sociale" className="lg:col-span-3">
+            <strong style={{ fontSize: 13 }}>{customerName}</strong>
+          </DetailField>
+
+          <DetailField label="Partita IVA" className="lg:col-span-2">
+            <span className="font-mono" style={{ fontSize: 12 }}>
+              {customerVat}
+            </span>
+          </DetailField>
+
+          <DetailField label="Codice Univoco PA" className="lg:col-span-2">
+            <span className="font-mono" style={{ fontSize: 12 }}>
+              {endpoint}
+            </span>
+          </DetailField>
+
+          <DetailField label="Indirizzo di consegna" className="lg:col-span-3">
+            {deliveryAddress}
+          </DetailField>
+
+          <DetailField label="Consegna richiesta entro" className="lg:col-span-2">
+            <span
+              className="tabular-nums"
+              style={{
+                color: requestedDelivery ? C.tertiary : C.muted,
+                fontSize: 13,
+                fontWeight: 600,
+              }}
+            >
+              {requestedDelivery ? formatDate(requestedDelivery) : "Non disponibile"}
+            </span>
+          </DetailField>
+        </div>
+      </article>
+
+      {/* Articoli e righe ordine */}
+      <article
+        className="flex flex-col overflow-hidden"
+        style={cardStyle}
+      >
+        <header
+          className="flex flex-wrap items-center justify-between gap-3 border-b p-6"
+          style={{ borderColor: C.outline }}
+        >
+          <div>
+            <h2 style={{ fontSize: 15, lineHeight: "20px", fontWeight: 600 }}>
+              Articoli e righe ordine
             </h2>
-
-            {order.customer_id != null && (
-              <Link
-                to="/customers/$id"
-                params={{ id: String(order.customer_id) }}
-                className="inline-flex shrink-0 items-center gap-1 text-[13px] font-medium text-[#0037B0] hover:underline"
-              >
-                Scheda
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            )}
-          </header>
-
-          <div className="grid grid-cols-1 gap-4 border-t border-[#D0D5E2] pt-3 sm:grid-cols-2 lg:grid-cols-12">
-            <div className="flex flex-col gap-1 pt-1 lg:col-span-3">
-              <span className="text-[11px] font-medium leading-[14px] tracking-[0.2px] text-[#434655]">
-                Ragione sociale
-              </span>
-              <span className="text-[13px] font-semibold leading-[18px] text-[#121C2C]">
-                {order.customer_name ?? "—"}
-              </span>
-            </div>
-
-            <div className="flex flex-col gap-1 pt-1 lg:col-span-2">
-              <span className="text-[11px] font-medium leading-[14px] tracking-[0.2px] text-[#434655]">
-                Partita IVA
-              </span>
-              <span className="orders-mono-font text-xs leading-4 text-[#121C2C]">
-                {order.customer_vat ?? "—"}
-              </span>
-            </div>
-
-            <div className="flex flex-col gap-1 pt-1 lg:col-span-3">
-              <span className="text-[11px] font-medium leading-[14px] tracking-[0.2px] text-[#434655]">
-                Endpoint Peppol
-              </span>
-              <span className="orders-mono-font break-all text-xs leading-4 text-[#121C2C]">
-                {order.customer?.peppol_endpoint ?? "—"}
-              </span>
-            </div>
-
-            <div className="flex flex-col gap-1 pt-1 lg:col-span-2">
-              <span className="text-[11px] font-medium leading-[14px] tracking-[0.2px] text-[#434655]">
-                Valuta
-              </span>
-              <span className="text-[13px] leading-[18px] text-[#121C2C]">
-                {currency}
-              </span>
-            </div>
-
-            <div className="flex flex-col gap-1 pt-1 lg:col-span-2">
-              <span className="text-[11px] font-medium leading-[14px] tracking-[0.2px] text-[#434655]">
-                Documento sorgente
-              </span>
-              <span className="break-all text-[13px] leading-[18px] text-[#121C2C]">
-                {order.source_file ?? "—"}
-              </span>
-            </div>
+            <p
+              className="mt-1"
+              style={{ color: C.muted, fontSize: 12, lineHeight: "16px" }}
+            >
+              {o.lines.length} {o.lines.length === 1 ? "riga importata" : "righe importate"} da tracciato Peppol UBL 2.1
+            </p>
           </div>
-        </article>
 
-        {/* Articoli e righe ordine */}
+          {cig && (
+            <span
+              className="rounded px-2.5 py-1 font-mono"
+              style={{
+                background: C.surfaceLow,
+                border: `1px solid ${C.outline}`,
+                color: C.muted,
+                fontSize: 12,
+              }}
+            >
+              CIG: {cig}
+            </span>
+          )}
+        </header>
 
-        <article className="flex flex-col rounded-md border border-[#D0D5E2] bg-white">
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D0D5E2] p-5">
-            <div>
-              <h2 className="text-[15px] font-semibold leading-5 text-[#121C2C]">
-                Articoli e righe ordine
-              </h2>
-              <p className="mt-1 text-xs leading-4 text-[#434655]">
-                {lines.length}{" "}
-                {lines.length === 1 ? "riga importata" : "righe importate"}{" "}
-                dal documento Peppol
-              </p>
-            </div>
-
-            {order.delivery && (
-              <div className="flex items-center gap-2 rounded border border-[#D0D5E2] bg-[#F0F3FF] px-3 py-2">
-                <Truck className="h-4 w-4 text-[#0037B0]" />
-                <span className="text-xs font-medium text-[#434655]">
-                  Consegnato: {formatNumber(totalDelivered)} /{" "}
-                  {formatNumber(totalOrdered)}
-                </span>
-              </div>
-            )}
-          </header>
-
-          <div className="w-full overflow-x-auto">
-            <table className="w-full min-w-[950px] border-collapse text-left">
-              <thead className="border-b border-[#D0D5E2] bg-[#F0F3FF]">
-                <tr>
-                  <th className="whitespace-nowrap py-3.5 pl-6 pr-4 text-xs font-semibold text-[#434655]">
-                    Stato
+        <div className="w-full overflow-x-auto">
+          <table className="w-full border-collapse text-left">
+            <thead style={{ background: C.surfaceLow }}>
+              <tr style={{ borderBottom: `1px solid ${C.outline}` }}>
+                {[
+                  "Stato",
+                  "Codice",
+                  "Descrizione articolo",
+                  "Q.tà evasa",
+                  "Prezzo unit.",
+                  "IVA",
+                  "Subtotale",
+                ].map((heading, index) => (
+                  <th
+                    key={heading}
+                    scope="col"
+                    className={`whitespace-nowrap py-3.5 ${
+                      index === 0 ? "pl-6 pr-4" : index === 6 ? "pl-4 pr-6" : "px-4"
+                    } ${index >= 3 ? "text-right" : "text-left"}`}
+                    style={{
+                      color: C.muted,
+                      fontSize: 13,
+                      fontWeight: 500,
+                    }}
+                  >
+                    {heading}
                   </th>
-                  <th className="whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-[#434655]">
-                    Codice
-                  </th>
-                  <th className="px-4 py-3.5 text-xs font-semibold text-[#434655]">
-                    Descrizione articolo
-                  </th>
-                  <th className="whitespace-nowrap px-4 py-3.5 text-right text-xs font-semibold text-[#434655]">
-                    Q.tà evasa
-                  </th>
-                  <th className="whitespace-nowrap px-4 py-3.5 text-right text-xs font-semibold text-[#434655]">
-                    Prezzo unit.
-                  </th>
-                  <th className="whitespace-nowrap px-4 py-3.5 text-right text-xs font-semibold text-[#434655]">
-                    IVA
-                  </th>
-                  <th className="whitespace-nowrap py-3.5 pl-4 pr-6 text-right text-xs font-semibold text-[#434655]">
-                    Subtotale
-                  </th>
-                </tr>
-              </thead>
+                ))}
+              </tr>
+            </thead>
 
-              <tbody className="divide-y divide-[#D0D5E2]">
-                {lines.map((line, index) => {
-                  const deliveryLine = deliveryLines.find(
-                    (item) => item.order_line_id === line.id,
-                  );
+            <tbody>
+              {o.lines.map((line) => {
+                const deliveryLine = getDeliveryLine(line);
+                const ordered = deliveryLine?.ordered_quantity ?? line.quantity;
+                const delivered = deliveryLine?.delivered_quantity ?? 0;
+                const unit =
+                  (line.unit ?? "").toUpperCase() === "C62"
+                    ? "PZ"
+                    : (line.unit ?? "").toUpperCase();
 
-                  const orderedQuantity = Number(line.quantity ?? 0);
-                  const deliveredQuantity = Number(
-                    deliveryLine?.delivered_quantity ?? 0,
-                  );
+                return (
+                  <tr
+                    key={line.id}
+                    className="transition-colors hover:bg-[#F0F3FF]"
+                    style={{ borderBottom: `1px solid ${C.outline}` }}
+                  >
+                    <td className="whitespace-nowrap py-4 pl-6 pr-4 align-middle">
+                      <DeliveryLineStatus
+                        ordered={ordered}
+                        delivered={delivered}
+                      />
+                    </td>
 
-                  const progress =
-                    orderedQuantity > 0
-                      ? Math.min(
-                          100,
-                          (deliveredQuantity / orderedQuantity) * 100,
-                        )
-                      : 0;
+                    <td className="whitespace-nowrap px-4 py-4 align-middle">
+                      <span
+                        className="font-mono"
+                        style={{ color: C.text, fontSize: 12 }}
+                      >
+                        {line.supplier_product_code || "—"}
+                      </span>
+                    </td>
 
-                  const lineStatus = deliveryLine?.status ?? "NON_CONSEGNATO";
-
-                  return (
-                    <tr
-                      key={line.id ?? index}
-                      className="transition duration-150 hover:bg-[#F0F3FF]"
-                    >
-                      <td className="whitespace-nowrap py-4 pl-6 pr-4 align-middle">
-                        <DeliveryStatusBadge status={lineStatus} />
-                      </td>
-
-                      <td className="whitespace-nowrap px-4 py-4 align-middle">
-                        <span className="orders-mono-font text-xs font-medium text-[#121C2C]">
-                          {line.supplier_product_code}
+                    <td className="min-w-[240px] px-4 py-4 align-middle">
+                      <span style={{ ...valueStyle, fontSize: 14 }}>
+                        {line.description ?? "—"}
+                      </span>
+                      {line.is_zero_value && (
+                        <span
+                          className="ml-2 inline-flex rounded-full px-2 py-0.5"
+                          style={{
+                            background: C.surfaceContainer,
+                            color: C.muted,
+                            fontSize: 10,
+                          }}
+                        >
+                          Omaggio
                         </span>
-                      </td>
+                      )}
+                    </td>
 
-                      <td className="px-4 py-4 align-middle">
-                        <div className="flex min-w-[220px] flex-col gap-1">
-                          <span className="text-sm leading-5 text-[#121C2C]">
-                            {line.description ?? "—"}
-                          </span>
+                    <td className="whitespace-nowrap px-4 py-4 text-right align-middle">
+                      <DeliveryQuantityControl
+                        ordered={ordered}
+                        delivered={delivered}
+                        unit={unit}
+                        manualQuantity={deliveryLine?.manual_delivered_quantity}
+                        saving={deliveryUpdate.isPending}
+                        onSave={(quantity) => {
+                          if (deliveryLine) {
+                            deliveryUpdate.mutate({
+                              lineId: deliveryLine.order_line_id,
+                              quantity,
+                            });
+                          }
+                        }}
+                      />
+                    </td>
 
-                          {line.is_zero_value && (
-                            <span className="w-fit rounded bg-[#E7EEFF] px-2 py-0.5 text-[10px] font-medium text-[#434655]">
-                              Riga a valore zero
-                            </span>
-                          )}
-                        </div>
-                      </td>
+                    <td className="whitespace-nowrap px-4 py-4 text-right align-middle">
+                      <span
+                        className="tabular-nums"
+                        style={{ color: C.muted, fontSize: 14 }}
+                      >
+                        {formatCurrency(line.unit_price)}
+                      </span>
+                    </td>
 
-                      <td className="px-4 py-4 text-right align-middle">
-                        <div className="flex min-w-[150px] flex-col items-end gap-1.5">
-                          <span className="text-[13px] font-semibold leading-[18px] tabular-nums text-[#434655]">
-                            {formatNumber(deliveredQuantity)} /{" "}
-                            {formatNumber(orderedQuantity)}{" "}
-                            {(line.unit ?? "").toUpperCase() === "C62"
-                              ? "PZ"
-                              : line.unit ?? ""}
-                          </span>
+                    <td className="whitespace-nowrap px-4 py-4 text-right align-middle">
+                      <span
+                        className="tabular-nums"
+                        style={{ color: C.muted, fontSize: 14 }}
+                      >
+                        {formatNumber(line.vat_rate)}%
+                      </span>
+                    </td>
 
-                          <div
-                            className="h-1.5 w-24 overflow-hidden rounded-full bg-[#E7EEFF]"
-                            aria-label={`${Math.round(progress)}% consegnato`}
-                          >
-                            <div
-                              className={`h-full rounded-full ${
-                                progress >= 100
-                                  ? "bg-[#006A63]"
-                                  : progress > 0
-                                    ? "bg-[#D97707]"
-                                    : "bg-[#747686]"
-                              }`}
-                              style={{ width: `${progress}%` }}
-                            />
-                          </div>
-
-                          {deliveryLine && (
-                            <DeliveryLineControl
-                              line={deliveryLine}
-                              saving={deliveryUpdate.isPending}
-                              onSave={(quantity) =>
-                                saveDeliveryQuantity(
-                                  deliveryLine.order_line_id,
-                                  quantity,
-                                )
-                              }
-                            />
-                          )}
-                        </div>
-                      </td>
-
-                      <td className="whitespace-nowrap px-4 py-4 text-right align-middle">
-                        <span className="text-sm tabular-nums text-[#434655]">
-                          {formatCurrency(line.unit_price)}
-                        </span>
-                      </td>
-
-                      <td className="whitespace-nowrap px-4 py-4 text-right align-middle">
-                        <span className="text-sm tabular-nums text-[#434655]">
-                          {formatNumber(line.vat_rate)}%
-                        </span>
-                      </td>
-
-                      <td className="whitespace-nowrap py-4 pl-4 pr-6 text-right align-middle">
-                        <span className="text-[13px] font-semibold leading-[18px] tabular-nums text-[#121C2C]">
-                          {formatCurrency(line.line_total)}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-
-                {lines.length === 0 && (
-                  <tr>
-                    <td
-                      colSpan={7}
-                      className="px-6 py-12 text-center text-sm text-[#747686]"
-                    >
-                      Nessuna riga presente nell&apos;ordine.
+                    <td className="whitespace-nowrap py-4 pl-4 pr-6 text-right align-middle">
+                      <span
+                        className="font-semibold tabular-nums"
+                        style={{ color: C.text, fontSize: 13 }}
+                      >
+                        {formatCurrency(line.line_net)}
+                      </span>
                     </td>
                   </tr>
-                )}
-              </tbody>
-            </table>
+                );
+              })}
+
+              {o.lines.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={7}
+                    className="px-6 py-12 text-center"
+                    style={{ color: C.muted, fontSize: 13 }}
+                  >
+                    Nessuna riga presente nell&apos;ordine.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {deliveryUpdate.isError && (
+          <p className="px-6 py-3 text-sm text-destructive">
+            {humanizeError(deliveryUpdate.error)}
+          </p>
+        )}
+
+        {/* Riepilogo economico nel footer della tabella */}
+        <footer
+          className="flex flex-col items-end gap-2 border-t p-6"
+          style={{
+            background: C.surfaceLow,
+            borderColor: C.outline,
+          }}
+        >
+          <div className="flex w-full items-center justify-between sm:w-72">
+            <span style={{ color: C.muted, fontSize: 14 }}>
+              Imponibile
+            </span>
+            <span className="tabular-nums" style={{ fontSize: 14 }}>
+              {formatCurrency(o.net_amount)}
+            </span>
           </div>
 
-          {deliveryUpdate.isError && (
-            <p className="border-t border-[#FFDAD6] bg-[#FFF0EE] px-5 py-3 text-sm text-[#BA1A1A]">
-              {humanizeError(deliveryUpdate.error)}
+          <div className="flex w-full items-center justify-between sm:w-72">
+            <span style={{ color: C.muted, fontSize: 14 }}>
+              IVA
+            </span>
+            <span className="tabular-nums" style={{ fontSize: 14 }}>
+              {formatCurrency(o.vat_amount)}
+            </span>
+          </div>
+
+          <div
+            className="flex w-full items-center justify-between border-t pt-3 sm:w-72"
+            style={{ borderColor: C.outline }}
+          >
+            <span style={{ fontSize: 15, fontWeight: 600 }}>
+              Totale ordine
+            </span>
+            <span
+              className="tabular-nums"
+              style={{
+                color: C.primary,
+                fontSize: 22,
+                lineHeight: "28px",
+                fontWeight: 600,
+              }}
+            >
+              {formatCurrency(o.total_amount)}
+            </span>
+          </div>
+        </footer>
+      </article>
+
+      {/* Documenti collegati e cronologia Peppol */}
+      <section className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2">
+        <article
+          className="flex flex-col gap-4 p-6"
+          style={cardStyle}
+        >
+          <header>
+            <h2 style={{ fontSize: 15, lineHeight: "20px", fontWeight: 600 }}>
+              Documenti collegati
+            </h2>
+            <p
+              className="mt-1"
+              style={{ color: C.muted, fontSize: 12, lineHeight: "16px" }}
+            >
+              Evasione logistica e fatturazione
             </p>
-          )}
+          </header>
 
-          <footer className="flex flex-col items-end gap-2 border-t border-[#D0D5E2] bg-[#F0F3FF]/50 p-5">
-            <div className="flex w-full items-center justify-between gap-6 sm:w-80">
-              <span className="text-sm text-[#434655]">Imponibile</span>
-              <span className="text-sm tabular-nums text-[#121C2C]">
-                {formatCurrency(order.net_amount)}
-              </span>
-            </div>
+          <div className="flex flex-1 flex-col justify-center gap-2">
+            {delivery?.ddts.length ? (
+              delivery.ddts.map((ddt) => (
+                <div
+                  key={ddt.id}
+                  className="flex items-center justify-between gap-3 rounded p-4"
+                  style={{
+                    background: C.surfaceLow,
+                    border: `1px solid ${C.outline}`,
+                  }}
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Truck
+                      size={22}
+                      className="shrink-0"
+                      style={{ color: C.secondary }}
+                    />
+                    <div className="flex min-w-0 flex-col">
+                      <span style={{ fontSize: 13, fontWeight: 600 }}>
+                        DDT {ddt.number}
+                      </span>
+                      <span
+                        className="tabular-nums"
+                        style={{
+                          color: C.secondary,
+                          fontSize: 12,
+                          lineHeight: "16px",
+                        }}
+                      >
+                        {formatDate(ddt.date)} · {ddt.status}
+                      </span>
+                    </div>
+                  </div>
 
-            <div className="flex w-full items-center justify-between gap-6 sm:w-80">
-              <span className="text-sm text-[#434655]">IVA</span>
-              <span className="text-sm tabular-nums text-[#121C2C]">
-                {formatCurrency(order.vat_amount)}
-              </span>
-            </div>
+                  <Link
+                    to="/ddts/$id"
+                    params={{ id: String(ddt.id) }}
+                    className="shrink-0 rounded px-3 py-1.5"
+                    style={{
+                      background: C.surface,
+                      border: `1px solid ${C.outline}`,
+                      color: C.primary,
+                      fontSize: 11,
+                      fontWeight: 500,
+                    }}
+                  >
+                    Apri DDT
+                  </Link>
+                </div>
+              ))
+            ) : (
+              <div
+                className="flex flex-col items-center gap-2 rounded border border-dashed px-4 py-8 text-center"
+                style={{ borderColor: C.outline }}
+              >
+                <Truck size={28} style={{ color: "#A1ABC0" }} />
+                <p style={{ fontSize: 13, fontWeight: 500 }}>
+                  Nessun DDT collegato
+                </p>
+                <p style={{ color: C.muted, fontSize: 12 }}>
+                  I documenti di trasporto associati all&apos;ordine appariranno qui.
+                </p>
+              </div>
+            )}
 
-            <div className="flex w-full items-center justify-between gap-6 border-t border-[#D0D5E2] pt-3 sm:w-80">
-              <span className="text-[15px] font-semibold text-[#121C2C]">
-                Totale ordine
-              </span>
-              <span className="text-xl font-semibold tabular-nums text-[#0037B0]">
-                {formatCurrency(order.total_amount)}
-              </span>
+            <div
+              className="flex items-center justify-between gap-3 rounded p-4"
+              style={{
+                background: C.surfaceLow,
+                border: `1px solid ${C.outline}`,
+              }}
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <ReceiptText
+                  size={22}
+                  className="shrink-0"
+                  style={{ color: C.primary }}
+                />
+                <div className="flex min-w-0 flex-col">
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>
+                    Fattura di vendita
+                  </span>
+                  <span style={{ color: C.muted, fontSize: 12 }}>
+                    Collegamento fattura non disponibile
+                  </span>
+                </div>
+              </div>
             </div>
-          </footer>
+          </div>
         </article>
 
-        {/* Documenti collegati e cronologia */}
+        <article
+          className="flex flex-col gap-4 p-6"
+          style={cardStyle}
+        >
+          <header>
+            <h2 style={{ fontSize: 15, lineHeight: "20px", fontWeight: 600 }}>
+              Cronologia Peppol / NSO
+            </h2>
+          </header>
 
-        <section className="grid items-stretch gap-4 lg:grid-cols-2">
-          <article className="flex flex-col gap-4 rounded-md border border-[#D0D5E2] bg-white p-5">
-            <header>
-              <h2 className="flex items-center gap-2 text-[15px] font-semibold leading-5 text-[#121C2C]">
-                <FileText className="h-5 w-5 text-[#0037B0]" />
-                Documenti collegati
-              </h2>
-              <p className="mt-1 text-xs leading-4 text-[#434655]">
-                Evasione logistica e fatturazione
-              </p>
-            </header>
-
-            <div className="flex flex-col gap-3">
-              {ddts.length > 0 ? (
-                ddts.map((ddt) => (
-                  <div
-                    key={ddt.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded border border-[#D0D5E2] bg-[#F0F3FF]/50 p-4"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-[#DCE1FF] text-[#0037B0]">
-                        <Truck className="h-5 w-5" />
-                      </div>
-
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-[#121C2C]">
-                          DDT #{ddt.number}
-                        </p>
-                        <p className="mt-1 text-xs text-[#434655]">
-                          {ddt.status} · {formatDate(ddt.date)}
-                        </p>
-                      </div>
-                    </div>
-
-                    <Button
-                      asChild
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-8 rounded border-[#D0D5E2] bg-white text-xs text-[#0037B0]"
+          <div className="flex flex-col gap-4">
+            {delivery?.ddts
+              .slice()
+              .sort((a, b) => {
+                const dateA = a.date ? new Date(a.date).getTime() : 0;
+                const dateB = b.date ? new Date(b.date).getTime() : 0;
+                return dateB - dateA;
+              })
+              .map((ddt) => (
+                <div key={ddt.id} className="flex items-center gap-3">
+                  <span
+                    className="size-2.5 shrink-0 rounded-full"
+                    style={{ background: C.tertiary }}
+                  />
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span style={{ fontSize: 13, fontWeight: 600 }}>
+                      DDT {ddt.number}
+                    </span>
+                    <span
+                      className="tabular-nums"
+                      style={{ color: C.muted, fontSize: 12 }}
                     >
-                      <Link
-                        to="/ddts/$id"
-                        params={{ id: String(ddt.id) }}
-                      >
-                        Apri DDT
-                        <ArrowRight className="ml-1 h-3.5 w-3.5" />
-                      </Link>
-                    </Button>
+                      {formatDate(ddt.date)} · {ddt.status}
+                    </span>
                   </div>
-                ))
-              ) : (
-                <div className="flex flex-col items-center gap-2 rounded border border-dashed border-[#D0D5E2] px-4 py-8 text-center">
-                  <Truck className="h-8 w-8 text-[#747686]/50" />
-                  <p className="text-sm font-medium text-[#434655]">
-                    Nessun DDT collegato
-                  </p>
-                  <p className="text-xs leading-4 text-[#747686]">
-                    I documenti di trasporto associati all&apos;ordine
-                    appariranno qui.
-                  </p>
                 </div>
-              )}
+              ))}
 
-              <div className="rounded border border-dashed border-[#D0D5E2] p-4">
-                <div className="flex items-center gap-3">
-                  <ReceiptText className="h-5 w-5 shrink-0 text-[#747686]" />
-                  <div>
-                    <p className="text-sm font-medium text-[#121C2C]">
-                      Fattura di vendita
-                    </p>
-                    <p className="mt-1 text-xs leading-4 text-[#747686]">
-                      Non è disponibile un collegamento fattura nei dati
-                      attualmente restituiti dall&apos;ordine.
-                    </p>
-                  </div>
-                </div>
+            <div className="flex items-center gap-3">
+              <span
+                className="size-2.5 shrink-0 rounded-full"
+                style={{ background: C.secondary }}
+              />
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <span style={{ fontSize: 13, fontWeight: 600 }}>
+                  Ordine importato nel CRM
+                </span>
+                <span
+                  className="tabular-nums"
+                  style={{ color: C.muted, fontSize: 12 }}
+                >
+                  {formatDate(o.order_date)}
+                </span>
               </div>
             </div>
-          </article>
 
-          <article className="flex flex-col gap-4 rounded-md border border-[#D0D5E2] bg-white p-5">
-            <header>
-              <h2 className="flex items-center gap-2 text-[15px] font-semibold leading-5 text-[#121C2C]">
-                <Clock3 className="h-5 w-5 text-[#0037B0]" />
-                Cronologia Peppol / NSO
-              </h2>
-              <p className="mt-1 text-xs leading-4 text-[#434655]">
-                Eventi ricavati dall&apos;ordine e dai DDT effettivamente
-                collegati.
+            {!delivery?.ddts.length && (
+              <p className="pl-6" style={{ color: C.muted, fontSize: 12 }}>
+                Non risultano ancora eventi di consegna collegati.
               </p>
-            </header>
-
-            <div className="relative flex flex-col gap-5 before:absolute before:bottom-2 before:left-[7px] before:top-2 before:w-px before:bg-[#D0D5E2]">
-              <div className="relative flex gap-3">
-                <span className="z-10 mt-1 h-3.5 w-3.5 shrink-0 rounded-full border-2 border-[#0037B0] bg-white" />
-
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[#121C2C]">
-                    Ordine {order.order_number}
-                  </p>
-                  <p className="mt-1 text-xs leading-4 text-[#434655]">
-                    {formatDate(order.order_date)} · Ordine importato
-                  </p>
-                </div>
-              </div>
-
-              {ddts
-                .slice()
-                .sort((a, b) => {
-                  const dateA = a.date ? new Date(a.date).getTime() : 0;
-                  const dateB = b.date ? new Date(b.date).getTime() : 0;
-                  return dateB - dateA;
-                })
-                .map((ddt) => (
-                  <div
-                    key={ddt.id}
-                    className="relative flex gap-3"
-                  >
-                    <span className="z-10 mt-1 h-3.5 w-3.5 shrink-0 rounded-full border-2 border-[#006A63] bg-white" />
-
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[#121C2C]">
-                        DDT #{ddt.number}
-                      </p>
-                      <p className="mt-1 text-xs leading-4 text-[#434655]">
-                        {formatDate(ddt.date)} ·{" "}
-                        {formatNumber(ddt.quantity)} unità · {ddt.status}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-
-              {ddts.length === 0 && (
-                <p className="pl-6 text-xs leading-4 text-[#747686]">
-                  Non risultano ancora eventi di consegna collegati.
-                </p>
-              )}
-            </div>
-          </article>
-        </section>
-      </main>
+            )}
+          </div>
+        </article>
+      </section>
 
       {/* Modifica ordine */}
-
       <OrderEditDialog
-        order={order}
+        order={o}
         open={editOpen}
         onOpenChange={setEditOpen}
-        onSaved={() => {
-          void q.refetch();
-        }}
+        onSaved={() => q.refetch()}
       />
 
       {/* Ripristino XML */}
-
       <AlertDialog
         open={restoreOpen}
         onOpenChange={setRestoreOpen}
@@ -916,50 +1142,50 @@ function OrderDetailPage() {
               Ripristinare i dati originali XML?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Le modifiche manuali dell&apos;ordine verranno sostituite
-              dai valori presenti nell&apos;XML originale archiviato.
+              Le modifiche manuali dell&apos;ordine verranno sostituite dai
+              valori presenti nell&apos;XML originale archiviato.
             </AlertDialogDescription>
           </AlertDialogHeader>
 
           {preview.isLoading && (
-            <p className="text-sm text-[#434655]">
+            <p className="text-sm text-muted-foreground">
               Lettura XML originale…
             </p>
           )}
 
           {preview.isError && (
-            <p className="text-sm text-[#BA1A1A]">
+            <p className="text-sm text-destructive">
               {humanizeError(preview.error)}
             </p>
           )}
 
           {preview.data && (
-            <div className="space-y-2 rounded border border-[#D0D5E2] bg-[#F0F3FF] p-4 text-sm">
+            <div className="space-y-2 rounded-md border bg-muted/30 p-4 text-sm">
               <div>
-                <span className="text-[#747686]">XML:</span>{" "}
+                <span className="text-muted-foreground">XML:</span>{" "}
                 <strong>{preview.data.original.order_number}</strong>
               </div>
               <div>
-                <span className="text-[#747686]">Data:</span>{" "}
+                <span className="text-muted-foreground">Data:</span>{" "}
                 {formatDate(preview.data.original.order_date)}
               </div>
               <div>
-                <span className="text-[#747686]">Cliente:</span>{" "}
+                <span className="text-muted-foreground">Cliente:</span>{" "}
                 {preview.data.original.customer_name}
               </div>
               <div>
-                <span className="text-[#747686]">Totale:</span>{" "}
+                <span className="text-muted-foreground">Totale:</span>{" "}
                 {formatCurrency(preview.data.original.total_gross)}
               </div>
               <div>
-                <span className="text-[#747686]">Righe:</span>{" "}
+                <span className="text-muted-foreground">Righe:</span>{" "}
                 {preview.data.original.lines.length}
               </div>
             </div>
           )}
 
           {restore.isError && (
-            <p className="text-sm text-[#BA1A1A]">
+            <p className="text-sm text-destructive">
               {humanizeError(restore.error)}
             </p>
           )}
@@ -977,7 +1203,6 @@ function OrderDetailPage() {
       </AlertDialog>
 
       {/* Eliminazione ordine */}
-
       <AlertDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
@@ -988,14 +1213,14 @@ function OrderDetailPage() {
               Eliminare l&apos;ordine?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              L&apos;ordine <strong>{order.order_number}</strong> verrà
-              rimosso dal database e dalle analisi. Il documento originale
-              resta invariato nell&apos;archivio.
+              L&apos;ordine <strong>{o.order_number}</strong> verrà rimosso
+              dal database e dalle analisi. Il documento originale resta
+              invariato nell&apos;archivio.
             </AlertDialogDescription>
           </AlertDialogHeader>
 
           {remove.isError && (
-            <p className="text-sm text-[#BA1A1A]">
+            <p className="text-sm text-destructive">
               {humanizeError(remove.error)}
             </p>
           )}
@@ -1003,7 +1228,7 @@ function OrderDetailPage() {
           <AlertDialogFooter>
             <AlertDialogCancel>Annulla</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-[#BA1A1A] text-white hover:bg-[#93000A]"
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={() => remove.mutate()}
             >
               {remove.isPending ? "Eliminazione…" : "Elimina ordine"}
@@ -1011,6 +1236,6 @@ function OrderDetailPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </>
+    </div>
   );
 }
