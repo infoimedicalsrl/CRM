@@ -1147,3 +1147,6 @@ return (
     </>
   );
 }
+export const Route = createFileRoute("/orders/")({
+  component: OrdersPage,
+});
