@@ -381,7 +381,6 @@ function OrdersPage() {
           }
         `}
       </style>
-      </style>
 
       <main className="orders-reference-page mx-auto flex w-full max-w-[1440px] flex-col gap-6 p-6 text-[#121C2C]">
         {/* Intestazione pagina */}
