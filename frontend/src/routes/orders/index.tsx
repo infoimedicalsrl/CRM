@@ -1,27 +1,10 @@
+
 import { useMemo, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  CalendarDays,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Clock3,
-  FileUp,
-  Package,
-  Pencil,
-  ReceiptText,
-  Search,
-  Trash2,
-  TrendingUp,
-  Truck,
-  X,
-} from "lucide-react";
 
 import { ExportMenu } from "@/components/app/export-menu";
 import { OrderEditDialog } from "@/components/app/order-edit-dialog";
-import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 
 import {
   AlertDialog,
@@ -34,12 +17,20 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
-import { deleteOrder, getOrder, getOrders } from "@/services/orders";
+import { Button } from "@/components/ui/button";
+
+import {
+  deleteOrder,
+  getOrder,
+  getOrders,
+} from "@/services/orders";
+
 import {
   apiPostForm,
-  postFilesInBatches,
   humanizeError,
+  postFilesInBatches,
 } from "@/services/api";
+
 import { getCustomers } from "@/services/customers";
 import { formatCurrency, formatDate } from "@/lib/format";
 import type { Order } from "@/types";
@@ -52,26 +43,42 @@ const PAGE_SIZE = 6;
 
 type OrderTab = "all" | "open" | "closed";
 
+function MaterialIcon({
+  name,
+  className = "",
+}: {
+  name: string;
+  className?: string;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`material-symbols-outlined inline-block select-none ${className}`}
+    >
+      {name}
+    </span>
+  );
+}
+
 function getStatusConfig(status?: string) {
-  switch (status) {
-    case "EVASO":
-      return {
-        label: "Evaso",
-        className: "bg-[#99EFE5] text-[#00201D]",
-      };
-
-    case "PARZIALE":
-      return {
-        label: "Parzialmente evaso",
-        className: "bg-[#FFDCC3] text-[#2F1500]",
-      };
-
-    default:
-      return {
-        label: "Da evadere",
-        className: "bg-[#FFDCC3] text-[#2F1500]",
-      };
+  if (status === "EVASO") {
+    return {
+      label: "Evaso",
+      className: "bg-[#99EFE5] text-[#00201D]",
+    };
   }
+
+  if (status === "PARZIALE") {
+    return {
+      label: "Parzialmente evaso",
+      className: "bg-[#FFDCC3] text-[#2F1500]",
+    };
+  }
+
+  return {
+    label: "Da evadere",
+    className: "bg-[#FFDCC3] text-[#2F1500]",
+  };
 }
 
 function OrdersPage() {
@@ -79,7 +86,7 @@ function OrdersPage() {
   const queryClient = useQueryClient();
 
   const [search, setSearch] = useState("");
-  const [customerId, setCustomerId] = useState<string>("");
+  const [customerId, setCustomerId] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
 
@@ -262,15 +269,12 @@ function OrdersPage() {
     search || customerId || dateFrom || dateTo,
   );
 
-  function resetFilters() {
-    setSearch("");
-    setCustomerId("");
-    setDateFrom("");
-    setDateTo("");
-    setActiveTab("all");
-    setPage(1);
-    setSelectedOrders([]);
-  }
+  const percentageOpen =
+    statistics.total > 0
+      ? ((statistics.openTotal / statistics.total) * 100)
+          .toFixed(1)
+          .replace(".", ",")
+      : "0,0";
 
   function changeTab(tab: OrderTab) {
     setActiveTab(tab);
@@ -310,645 +314,702 @@ function OrdersPage() {
     });
   }
 
-  const percentageOpen =
-    statistics.total > 0
-      ? ((statistics.openTotal / statistics.total) * 100)
-          .toFixed(1)
-          .replace(".", ",")
-      : "0,0";
+  function updateSearch(value: string) {
+    setSearch(value);
+    setPage(1);
+    setSelectedOrders([]);
+  }
+
+  function updateCustomer(value: string) {
+    setCustomerId(value);
+    setPage(1);
+    setSelectedOrders([]);
+  }
+
+  function updateDateFrom(value: string) {
+    setDateFrom(value);
+    setPage(1);
+    setSelectedOrders([]);
+  }
+
+  function updateDateTo(value: string) {
+    setDateTo(value);
+    setPage(1);
+    setSelectedOrders([]);
+  }
+
+  function goToPage(nextPage: number) {
+    setPage(nextPage);
+    setSelectedOrders([]);
+  }
 
   return (
-    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-8">
-      {/* Intestazione pagina */}
+    <>
+      <style>
+        {`
+          @import url('https://fonts.googleapis.com/css2?family=Alata&family=Instrument+Sans:wght@400;500;600;700&family=Red+Hat+Mono:wght@400;500&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap');
 
-      <section className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-        <div className="flex flex-col gap-1">
-          <h1
-            className="text-[28px] font-normal leading-9 tracking-tight text-[#121C2C]"
-            style={{ fontFamily: "Alata, sans-serif" }}
-          >
-            Ordini Clienti
-          </h1>
+          .material-symbols-outlined {
+            font-family: 'Material Symbols Outlined';
+            font-weight: normal;
+            font-style: normal;
+            font-size: 1em;
+            line-height: 1;
+            letter-spacing: normal;
+            text-transform: none;
+            display: inline-block;
+            white-space: nowrap;
+            word-wrap: normal;
+            direction: ltr;
+            font-feature-settings: 'liga';
+            -webkit-font-feature-settings: 'liga';
+            -webkit-font-smoothing: antialiased;
+          }
 
-          <p className="text-sm leading-5 text-[#434655]">
-            Consulta, filtra e trasforma in DDT o fattura gli ordini Peppol
-            importati
-          </p>
-        </div>
+          .orders-reference-page {
+            font-family: 'Instrument Sans', sans-serif;
+          }
 
-        <div className="flex flex-wrap items-center gap-2">
-          <ExportMenu
-            path="/api/exports/orders"
-            params={{
-              search,
-              customer_id: customerId || undefined,
-              date_from: dateFrom || undefined,
-              date_to: dateTo || undefined,
-            }}
-          />
+          .orders-reference-page .orders-display-font {
+            font-family: 'Alata', sans-serif;
+          }
 
-          <Button
-            disabled={importBusy}
-            onClick={() =>
-              document.getElementById("orders-import-input")?.click()
-            }
-            className="h-10 gap-2 rounded bg-[#0037B0] px-4 text-white hover:bg-[#002D91]"
-          >
-            <FileUp className="size-4" />
-            {importBusy ? "Importazione…" : "Importa XML / ZIP"}
-          </Button>
-        </div>
-      </section>
+          .orders-reference-page .orders-mono-font {
+            font-family: 'Red Hat Mono', monospace;
+          }
+        `}
+      </style>
 
-      <input
-        id="orders-import-input"
-        type="file"
-        accept=".xml,.zip,application/zip,application/xml,text/xml"
-        multiple
-        className="hidden"
-        disabled={importBusy}
-        onChange={(event) => {
-          void handleOrderFiles(Array.from(event.target.files ?? []));
-          event.target.value = "";
-        }}
-      />
+      <main className="orders-reference-page mx-auto flex w-full max-w-[1440px] flex-col gap-6 p-6 text-[#121C2C]">
+        {/* Intestazione pagina */}
 
-      {importMessage && (
-        <div
-          role="status"
-          className="flex items-center justify-between gap-3 rounded border border-[#99EFE5] bg-[#E4FAF6] px-4 py-3 text-sm text-[#00201D]"
-        >
-          <span>{importMessage}</span>
-          <button
-            type="button"
-            onClick={() => setImportMessage("")}
-            aria-label="Chiudi messaggio"
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-      )}
-
-      {importError && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-3 rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
-        >
-          <span>{importError}</span>
-          <button
-            type="button"
-            onClick={() => setImportError("")}
-            aria-label="Chiudi messaggio"
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-      )}
-
-      {/* Quattro KPI */}
-
-      <section
-        aria-label="Riepilogo ordini clienti"
-        className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4"
-      >
-        <article className="flex h-full flex-col justify-between gap-4 rounded-md border border-[#D0D5E2] bg-white p-4">
-          <header className="flex items-center justify-between gap-2">
-            <span className="whitespace-nowrap text-[13px] font-semibold text-[#0037B0]">
-              Totale ordini
-            </span>
-
-            <ReceiptText className="size-5 shrink-0 text-[#0037B0]" />
-          </header>
-
+        <section className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
           <div className="flex flex-col gap-1">
-            <p className="text-[22px] font-semibold leading-7 tabular-nums text-[#121C2C]">
-              {formatCurrency(statistics.total)}
-            </p>
+            <h1 className="orders-display-font text-[28px] font-normal leading-9 tracking-[-0.25px] text-[#121C2C]">
+              Ordini Clienti
+            </h1>
 
-            <p className="text-xs leading-4 tabular-nums text-[#434655]">
-              {statistics.count}{" "}
-              {statistics.count === 1 ? "ordine" : "ordini"} secondo i filtri
-              attivi
+            <p className="text-sm leading-5 text-[#434655]">
+              Consulta, filtra e trasforma in DDT o fattura gli ordini Peppol
+              importati
             </p>
           </div>
-        </article>
 
-        <article className="flex h-full flex-col justify-between gap-4 rounded-md border border-[#D0D5E2] bg-white p-4">
-          <header className="flex items-center justify-between gap-2">
-            <span className="whitespace-nowrap text-[13px] font-semibold text-[#6B3700]">
-              Da evadere
-            </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <ExportMenu
+              path="/api/exports/orders"
+              params={{
+                search,
+                customer_id: customerId || undefined,
+                date_from: dateFrom || undefined,
+                date_to: dateTo || undefined,
+              }}
+            />
 
-            <span className="inline-flex shrink-0 items-center rounded-full bg-[#FFDCC3] px-2 py-0.5">
-              <span className="whitespace-nowrap text-[11px] font-medium tabular-nums text-[#2F1500]">
-                {statistics.openCount}{" "}
-                {statistics.openCount === 1 ? "ordine" : "ordini"}
-              </span>
-            </span>
-          </header>
-
-          <div className="flex flex-col gap-1">
-            <p className="text-[22px] font-semibold leading-7 tabular-nums text-[#121C2C]">
-              {formatCurrency(statistics.openTotal)}
-            </p>
-
-            <p className="text-xs leading-4 tabular-nums text-[#434655]">
-              {percentageOpen}% del valore totale
-            </p>
-          </div>
-        </article>
-
-        <article className="flex h-full flex-col justify-between gap-4 rounded-md border border-[#D0D5E2] bg-white p-4">
-          <header className="flex items-center justify-between gap-2">
-            <span className="whitespace-nowrap text-[13px] font-semibold text-[#006A63]">
-              Ordini evasi
-            </span>
-
-            <span className="inline-flex shrink-0 items-center rounded-full bg-[#99EFE5] px-2 py-0.5">
-              <span className="whitespace-nowrap text-[11px] font-medium tabular-nums text-[#00201D]">
-                {statistics.closedCount}{" "}
-                {statistics.closedCount === 1 ? "ordine" : "ordini"}
-              </span>
-            </span>
-          </header>
-
-          <div className="flex flex-col gap-1">
-            <p className="text-[22px] font-semibold leading-7 tabular-nums text-[#121C2C]">
-              {formatCurrency(statistics.closedTotal)}
-            </p>
-
-            <p className="text-xs leading-4 text-[#434655]">
-              Completati e fatturati
-            </p>
-          </div>
-        </article>
-
-        <article className="flex h-full flex-col justify-between gap-4 rounded-md border border-[#D0D5E2] bg-white p-4">
-          <header className="flex items-center justify-between gap-2">
-            <span className="whitespace-nowrap text-[13px] font-semibold text-[#434655]">
-              Valore medio
-            </span>
-
-            <TrendingUp className="size-5 shrink-0 text-[#434655]" />
-          </header>
-
-          <div className="flex flex-col gap-1">
-            <p className="text-[22px] font-semibold leading-7 tabular-nums text-[#121C2C]">
-              {formatCurrency(statistics.average)}
-            </p>
-
-            <p className="text-xs leading-4 text-[#434655]">
-              Su {statistics.customerCount}{" "}
-              {statistics.customerCount === 1 ? "cliente" : "clienti"} attivi
-              nei risultati
-            </p>
-          </div>
-        </article>
-      </section>
-
-      {/* Barra stati, filtri e tabella */}
-
-      <section className="flex flex-col rounded-md border border-[#D0D5E2] bg-white">
-        {/* Schede stato */}
-
-        <div className="flex flex-col gap-4 border-b border-[#D0D5E2] p-4">
-          <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-            <div
-              aria-label="Filtra per stato ordine"
-              className="flex flex-wrap items-center gap-1.5"
-              role="group"
+            <Button
+              type="button"
+              disabled={importBusy}
+              onClick={() =>
+                document.getElementById("orders-import-input")?.click()
+              }
+              className="inline-flex h-10 items-center justify-center gap-2 rounded bg-[#0037B0] px-4 text-[13px] font-medium text-white transition hover:opacity-90 disabled:opacity-60"
             >
-              <button
-                type="button"
-                onClick={() => changeTab("all")}
-                className={`rounded-full px-3 py-1.5 text-[13px] font-medium transition ${
-                  activeTab === "all"
-                    ? "bg-[#0037B0] text-white"
-                    : "border border-[#D0D5E2] bg-[#F0F3FF] text-[#434655] hover:bg-[#E7EEFF]"
-                }`}
-              >
-                Tutti ({orders.length})
-              </button>
+              <MaterialIcon name="upload_file" className="text-[18px]" />
+              {importBusy ? "Importazione…" : "Importa XML / ZIP"}
+            </Button>
+          </div>
+        </section>
 
-              <button
-                type="button"
-                onClick={() => changeTab("open")}
-                className={`rounded-full px-3 py-1.5 text-[13px] font-medium transition ${
-                  activeTab === "open"
-                    ? "bg-[#0037B0] text-white"
-                    : "border border-[#D0D5E2] bg-[#F0F3FF] text-[#434655] hover:bg-[#E7EEFF]"
-                }`}
-              >
-                Da evadere ({statistics.openCount})
-              </button>
+        <input
+          id="orders-import-input"
+          type="file"
+          accept=".xml,.zip,application/zip,application/xml,text/xml"
+          multiple
+          className="hidden"
+          disabled={importBusy}
+          onChange={(event) => {
+            void handleOrderFiles(Array.from(event.target.files ?? []));
+            event.target.value = "";
+          }}
+        />
 
-              <button
-                type="button"
-                onClick={() => changeTab("closed")}
-                className={`rounded-full px-3 py-1.5 text-[13px] font-medium transition ${
-                  activeTab === "closed"
-                    ? "bg-[#0037B0] text-white"
-                    : "border border-[#D0D5E2] bg-[#F0F3FF] text-[#434655] hover:bg-[#E7EEFF]"
-                }`}
-              >
-                Evasi ({statistics.closedCount})
-              </button>
-            </div>
+        {importMessage && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-3 rounded border border-[#99EFE5] bg-[#E4FAF6] px-4 py-3 text-sm text-[#00201D]"
+          >
+            <span>{importMessage}</span>
+            <button
+              type="button"
+              onClick={() => setImportMessage("")}
+              aria-label="Chiudi messaggio"
+              className="rounded p-1 hover:bg-[#99EFE5]"
+            >
+              <MaterialIcon name="close" className="text-[18px]" />
+            </button>
+          </div>
+        )}
 
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-[#434655]">
-                {selectedOrders.length === 0
-                  ? "Nessun ordine selezionato"
-                  : `${selectedOrders.length} ${
-                      selectedOrders.length === 1
-                        ? "ordine selezionato"
-                        : "ordini selezionati"
-                    }`}
+        {importError && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 rounded border border-[#FFDAD6] bg-[#FFF0EE] px-4 py-3 text-sm text-[#93000A]"
+          >
+            <span>{importError}</span>
+            <button
+              type="button"
+              onClick={() => setImportError("")}
+              aria-label="Chiudi messaggio"
+              className="rounded p-1 hover:bg-[#FFDAD6]"
+            >
+              <MaterialIcon name="close" className="text-[18px]" />
+            </button>
+          </div>
+        )}
+
+        {/* Quattro KPI */}
+
+        <section
+          aria-label="Riepilogo ordini clienti"
+          className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4"
+        >
+          <article className="flex h-full flex-col justify-between gap-4 rounded-md border border-[#D0D5E2] bg-white p-4">
+            <header className="flex items-center justify-between gap-2">
+              <span className="whitespace-nowrap text-[13px] font-semibold leading-[18px] tracking-[0.1px] text-[#0037B0]">
+                Totale ordini
               </span>
 
-              <Button
-                type="button"
-                disabled
-                title="La generazione DDT direttamente dagli ordini non è ancora disponibile."
-                className="h-9 gap-1.5 rounded border border-[#D0D5E2] bg-[#F0F3FF] px-3 text-[#121C2C] hover:bg-[#E7EEFF] disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <Truck className="size-4 text-[#0037B0]" />
-                Genera DDT
-              </Button>
+              <MaterialIcon
+                name="receipt_long"
+                className="shrink-0 text-[22px] text-[#0037B0]"
+              />
+            </header>
+
+            <div className="flex flex-col gap-1">
+              <p className="text-[22px] font-semibold leading-7 tracking-[-0.2px] tabular-nums text-[#121C2C]">
+                {formatCurrency(statistics.total)}
+              </p>
+
+              <p className="text-xs leading-4 tracking-[0.1px] tabular-nums text-[#434655]">
+                {statistics.count}{" "}
+                {statistics.count === 1 ? "ordine" : "ordini"} secondo i filtri
+                attivi
+              </p>
             </div>
-          </div>
+          </article>
 
-          {/* Filtri */}
+          <article className="flex h-full flex-col justify-between gap-4 rounded-md border border-[#D0D5E2] bg-white p-4">
+            <header className="flex items-center justify-between gap-2">
+              <span className="whitespace-nowrap text-[13px] font-semibold leading-[18px] tracking-[0.1px] text-[#6B3700]">
+                Da evadere
+              </span>
 
-          <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-12">
-            <div className="md:col-span-5">
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] font-medium text-[#434655]">
-                  Cerca ordine
+              <span className="inline-flex shrink-0 items-center rounded-full bg-[#FFDCC3] px-2 py-0.5">
+                <span className="whitespace-nowrap text-[11px] font-medium leading-[14px] tracking-[0.2px] tabular-nums text-[#2F1500]">
+                  {statistics.openCount}{" "}
+                  {statistics.openCount === 1 ? "ordine" : "ordini"}
+                </span>
+              </span>
+            </header>
+
+            <div className="flex flex-col gap-1">
+              <p className="text-[22px] font-semibold leading-7 tracking-[-0.2px] tabular-nums text-[#121C2C]">
+                {formatCurrency(statistics.openTotal)}
+              </p>
+
+              <p className="text-xs leading-4 tracking-[0.1px] tabular-nums text-[#434655]">
+                {percentageOpen}% del valore totale
+              </p>
+            </div>
+          </article>
+
+          <article className="flex h-full flex-col justify-between gap-4 rounded-md border border-[#D0D5E2] bg-white p-4">
+            <header className="flex items-center justify-between gap-2">
+              <span className="whitespace-nowrap text-[13px] font-semibold leading-[18px] tracking-[0.1px] text-[#006A63]">
+                Ordini evasi
+              </span>
+
+              <span className="inline-flex shrink-0 items-center rounded-full bg-[#99EFE5] px-2 py-0.5">
+                <span className="whitespace-nowrap text-[11px] font-medium leading-[14px] tracking-[0.2px] tabular-nums text-[#00201D]">
+                  {statistics.closedCount}{" "}
+                  {statistics.closedCount === 1 ? "ordine" : "ordini"}
+                </span>
+              </span>
+            </header>
+
+            <div className="flex flex-col gap-1">
+              <p className="text-[22px] font-semibold leading-7 tracking-[-0.2px] tabular-nums text-[#121C2C]">
+                {formatCurrency(statistics.closedTotal)}
+              </p>
+
+              <p className="text-xs leading-4 tracking-[0.1px] text-[#434655]">
+                Completati e fatturati
+              </p>
+            </div>
+          </article>
+
+          <article className="flex h-full flex-col justify-between gap-4 rounded-md border border-[#D0D5E2] bg-white p-4">
+            <header className="flex items-center justify-between gap-2">
+              <span className="whitespace-nowrap text-[13px] font-semibold leading-[18px] tracking-[0.1px] text-[#434655]">
+                Valore medio
+              </span>
+
+              <MaterialIcon
+                name="analytics"
+                className="shrink-0 text-[22px] text-[#434655]"
+              />
+            </header>
+
+            <div className="flex flex-col gap-1">
+              <p className="text-[22px] font-semibold leading-7 tracking-[-0.2px] tabular-nums text-[#121C2C]">
+                {formatCurrency(statistics.average)}
+              </p>
+
+              <p className="text-xs leading-4 tracking-[0.1px] text-[#434655]">
+                Su {statistics.customerCount}{" "}
+                {statistics.customerCount === 1 ? "cliente" : "clienti"} attivi
+                nei risultati
+              </p>
+            </div>
+          </article>
+        </section>
+
+        {/* Barra stati, filtri e tabella */}
+
+        <section className="flex flex-col rounded-md border border-[#D0D5E2] bg-white">
+          {/* Schede stato e azione multipla */}
+
+          <div className="flex flex-col gap-4 border-b border-[#D0D5E2] p-4">
+            <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+              <div
+                aria-label="Filtra per stato ordine"
+                className="flex flex-wrap items-center gap-1.5"
+                role="group"
+              >
+                <button
+                  type="button"
+                  onClick={() => changeTab("all")}
+                  className={`rounded-full px-3 py-1.5 text-[13px] font-medium leading-[18px] tracking-[0.1px] tabular-nums transition duration-150 ${
+                    activeTab === "all"
+                      ? "bg-[#0037B0] text-white"
+                      : "border border-[#D0D5E2] bg-[#F0F3FF] text-[#434655] hover:bg-[#E7EEFF]"
+                  }`}
+                >
+                  Tutti ({orders.length})
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => changeTab("open")}
+                  className={`rounded-full px-3 py-1.5 text-[13px] font-medium leading-[18px] tracking-[0.1px] tabular-nums transition duration-150 ${
+                    activeTab === "open"
+                      ? "bg-[#0037B0] text-white"
+                      : "border border-[#D0D5E2] bg-[#F0F3FF] text-[#434655] hover:bg-[#E7EEFF]"
+                  }`}
+                >
+                  Da evadere ({statistics.openCount})
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => changeTab("closed")}
+                  className={`rounded-full px-3 py-1.5 text-[13px] font-medium leading-[18px] tracking-[0.1px] tabular-nums transition duration-150 ${
+                    activeTab === "closed"
+                      ? "bg-[#0037B0] text-white"
+                      : "border border-[#D0D5E2] bg-[#F0F3FF] text-[#434655] hover:bg-[#E7EEFF]"
+                  }`}
+                >
+                  Evasi ({statistics.closedCount})
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-xs leading-4 tracking-[0.1px] text-[#434655]">
+                  {selectedOrders.length === 0
+                    ? "Nessun ordine selezionato"
+                    : `${selectedOrders.length} ${
+                        selectedOrders.length === 1
+                          ? "ordine selezionato"
+                          : "ordini selezionati"
+                      }`}
                 </span>
 
-                <div className="relative flex items-center">
-                  <Search className="pointer-events-none absolute left-3 size-4 text-[#747686]" />
+                <button
+                  type="button"
+                  disabled
+                  title="La generazione DDT multipla non è ancora disponibile."
+                  className="inline-flex items-center gap-1.5 rounded border border-[#D0D5E2] bg-[#F0F3FF] px-3 py-1.5 text-[13px] font-medium leading-[18px] text-[#121C2C] transition duration-150 hover:bg-[#E7EEFF]"
+                >
+                  <MaterialIcon
+                    name="local_shipping"
+                    className="text-[18px] text-[#0037B0]"
+                  />
+                  Genera DDT
+                </button>
+              </div>
+            </div>
+
+            {/* Ricerca, cliente e intervallo date */}
+
+            <div className="grid grid-cols-1 items-end gap-2 md:grid-cols-12">
+              <div className="md:col-span-5">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium leading-[14px] tracking-[0.2px] text-[#434655]">
+                    Cerca ordine
+                  </span>
+
+                  <div className="relative flex items-center">
+                    <MaterialIcon className="pointer-events-none absolute left-3 text-[18px] text-[#434655]" name="search" />
+
+                    <input
+                      id="order-search"
+                      type="search"
+                      value={search}
+                      onChange={(event) => updateSearch(event.target.value)}
+                      placeholder="Numero ordine, cliente o P.IVA..."
+                      className="h-[42px] w-full rounded border border-[#D0D5E2] bg-[#F0F3FF] py-2 pl-9 pr-3 text-sm leading-5 text-[#121C2C] outline-none placeholder:text-[#747686] focus:border-[#0037B0] focus-visible:ring-2 focus-visible:ring-[#0037B0]"
+                    />
+                  </div>
+                </label>
+              </div>
+
+              <div className="md:col-span-3">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium leading-[14px] tracking-[0.2px] text-[#434655]">
+                    Cliente
+                  </span>
+
+                  <select
+                    aria-label="Filtra per cliente"
+                    value={customerId}
+                    onChange={(event) => updateCustomer(event.target.value)}
+                    className="h-[42px] w-full rounded border border-[#D0D5E2] bg-[#F0F3FF] px-3 text-sm leading-5 text-[#121C2C] outline-none focus:border-[#0037B0] focus-visible:ring-2 focus-visible:ring-[#0037B0]"
+                  >
+                    <option value="">Tutti i clienti</option>
+
+                    {(customers.data ?? []).map((customer) => (
+                      <option key={customer.id} value={String(customer.id)}>
+                        {customer.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium leading-[14px] tracking-[0.2px] text-[#434655]">
+                    Dal
+                  </span>
 
                   <input
-                    type="search"
-                    value={search}
-                    onChange={(event) => {
-                      setSearch(event.target.value);
+                    aria-label="Data inizio"
+                    type="date"
+                    value={dateFrom}
+                    onChange={(event) => updateDateFrom(event.target.value)}
+                    className="h-[42px] w-full rounded border border-[#D0D5E2] bg-[#F0F3FF] px-3 text-sm leading-5 tabular-nums text-[#121C2C] outline-none focus:border-[#0037B0] focus-visible:ring-2 focus-visible:ring-[#0037B0]"
+                  />
+                </label>
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium leading-[14px] tracking-[0.2px] text-[#434655]">
+                    Al
+                  </span>
+
+                  <input
+                    aria-label="Data fine"
+                    type="date"
+                    value={dateTo}
+                    onChange={(event) => updateDateTo(event.target.value)}
+                    className="h-[42px] w-full rounded border border-[#D0D5E2] bg-[#F0F3FF] px-3 text-sm leading-5 tabular-nums text-[#121C2C] outline-none focus:border-[#0037B0] focus-visible:ring-2 focus-visible:ring-[#0037B0]"
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* Tabella ordini */}
+
+          <div className="w-full overflow-x-auto">
+            {query.isLoading ? (
+              <div className="px-5 py-16 text-center text-sm text-[#434655]">
+                Caricamento ordini...
+              </div>
+            ) : query.isError ? (
+              <div className="flex flex-col items-center gap-3 px-5 py-16 text-center">
+                <p className="text-sm text-[#BA1A1A]">
+                  Impossibile caricare gli ordini.
+                </p>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => query.refetch()}
+                  className="rounded border border-[#D0D5E2] bg-[#F0F3FF] text-[#121C2C]"
+                >
+                  Riprova
+                </Button>
+              </div>
+            ) : visibleOrders.length === 0 ? (
+              <div className="flex flex-col items-center gap-2 px-5 py-16 text-center">
+                <MaterialIcon
+                  name="inventory_2"
+                  className="text-[36px] text-[#747686]/50"
+                />
+
+                <p className="text-[15px] font-semibold leading-5 text-[#121C2C]">
+                  Nessun ordine trovato
+                </p>
+
+                <p className="text-sm leading-5 text-[#434655]">
+                  Prova a modificare i filtri di ricerca.
+                </p>
+
+                {hasFilters && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch("");
+                      setCustomerId("");
+                      setDateFrom("");
+                      setDateTo("");
+                      setActiveTab("all");
                       setPage(1);
                       setSelectedOrders([]);
                     }}
-                    placeholder="Numero ordine, cliente o P.IVA..."
-                    className="h-10 w-full rounded border border-[#D0D5E2] bg-[#F0F3FF] py-2 pl-9 pr-3 text-sm text-[#121C2C] outline-none placeholder:text-[#747686] focus:border-[#0037B0] focus:ring-2 focus:ring-[#0037B0]/15"
-                  />
-                </div>
-              </label>
-            </div>
+                    className="mt-2 text-[13px] font-medium text-[#0037B0] hover:underline"
+                  >
+                    Azzera filtri
+                  </button>
+                )}
+              </div>
+            ) : (
+              <table className="w-full min-w-[1100px] border-collapse text-left">
+                <thead className="border-b border-[#D0D5E2] bg-[#F0F3FF]">
+                  <tr>
+                    <th className="w-10 py-3 pl-4 pr-2">
+                      <input
+                        id="select-all-orders"
+                        type="checkbox"
+                        aria-label="Seleziona tutti gli ordini"
+                        checked={allVisibleSelected}
+                        onChange={toggleVisibleOrders}
+                        className="h-4 w-4 rounded border-[#747686] accent-[#0037B0] focus:ring-[#0037B0]"
+                      />
+                    </th>
 
-            <div className="md:col-span-3">
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] font-medium text-[#434655]">
-                  Cliente
-                </span>
+                    <th className="whitespace-nowrap px-3 py-3 text-xs font-semibold leading-4 tracking-[0.1px] text-[#434655]">
+                      Numero ordine
+                    </th>
 
-                <select
-                  aria-label="Filtra per cliente"
-                  value={customerId}
-                  onChange={(event) => {
-                    setCustomerId(event.target.value);
-                    setPage(1);
-                    setSelectedOrders([]);
-                  }}
-                  className="h-10 w-full rounded border border-[#D0D5E2] bg-[#F0F3FF] px-3 text-sm text-[#121C2C] outline-none focus:border-[#0037B0] focus:ring-2 focus:ring-[#0037B0]/15"
-                >
-                  <option value="">Tutti i clienti</option>
+                    <th className="whitespace-nowrap px-3 py-3 text-xs font-semibold leading-4 tracking-[0.1px] text-[#434655]">
+                      Data
+                    </th>
 
-                  {(customers.data ?? []).map((customer) => (
-                    <option key={customer.id} value={String(customer.id)}>
-                      {customer.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
+                    <th className="px-3 py-3 text-xs font-semibold leading-4 tracking-[0.1px] text-[#434655]">
+                      Cliente
+                    </th>
 
-            <div className="md:col-span-2">
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] font-medium text-[#434655]">
-                  Dal
-                </span>
+                    <th className="whitespace-nowrap px-2.5 py-3 text-right text-xs font-semibold leading-4 tracking-[0.1px] text-[#434655]">
+                      Imponibile
+                    </th>
 
-                <input
-                  aria-label="Data inizio"
-                  type="date"
-                  value={dateFrom}
-                  onChange={(event) => {
-                    setDateFrom(event.target.value);
-                    setPage(1);
-                    setSelectedOrders([]);
-                  }}
-                  className="h-10 w-full rounded border border-[#D0D5E2] bg-[#F0F3FF] px-3 text-sm tabular-nums text-[#121C2C] outline-none focus:border-[#0037B0] focus:ring-2 focus:ring-[#0037B0]/15"
-                />
-              </label>
-            </div>
+                    <th className="whitespace-nowrap px-2.5 py-3 text-right text-xs font-semibold leading-4 tracking-[0.1px] text-[#434655]">
+                      IVA
+                    </th>
 
-            <div className="md:col-span-2">
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] font-medium text-[#434655]">
-                  Al
-                </span>
+                    <th className="whitespace-nowrap px-2.5 py-3 text-right text-xs font-semibold leading-4 tracking-[0.1px] text-[#434655]">
+                      Totale
+                    </th>
 
-                <input
-                  aria-label="Data fine"
-                  type="date"
-                  value={dateTo}
-                  onChange={(event) => {
-                    setDateTo(event.target.value);
-                    setPage(1);
-                    setSelectedOrders([]);
-                  }}
-                  className="h-10 w-full rounded border border-[#D0D5E2] bg-[#F0F3FF] px-3 text-sm tabular-nums text-[#121C2C] outline-none focus:border-[#0037B0] focus:ring-2 focus:ring-[#0037B0]/15"
-                />
-              </label>
-            </div>
+                    <th className="whitespace-nowrap px-3 py-3 text-xs font-semibold leading-4 tracking-[0.1px] text-[#434655]">
+                      Stato
+                    </th>
+
+                    <th className="whitespace-nowrap py-3 pl-3 pr-4 text-right text-xs font-semibold leading-4 tracking-[0.1px] text-[#434655]">
+                      Azioni
+                    </th>
+                  </tr>
+                </thead>
+
+                <tbody className="divide-y divide-[#D0D5E2]">
+                  {visibleOrders.map((order) => {
+                    const status = getStatusConfig(order.status);
+                    const selected = selectedOrders.includes(order.id);
+                    const isClosed = order.status === "EVASO";
+
+                    return (
+                      <tr
+                        key={order.id}
+                        onClick={() => openOrder(order)}
+                        className={`cursor-pointer transition duration-150 hover:bg-[#F0F3FF] ${
+                          selected ? "bg-[#DCE1FF]/40" : ""
+                        }`}
+                      >
+                        <td
+                          className="py-3.5 pl-4 pr-2"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            aria-label={`Seleziona ordine ${order.order_number}`}
+                            checked={selected}
+                            onChange={() => toggleOrder(order.id)}
+                            className="h-4 w-4 rounded border-[#747686] accent-[#0037B0] focus:ring-[#0037B0]"
+                          />
+                        </td>
+
+                        <td className="px-3 py-3.5">
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openOrder(order);
+                            }}
+                            className="orders-mono-font whitespace-nowrap text-xs font-medium leading-4 text-[#121C2C] hover:text-[#0037B0] hover:underline"
+                          >
+                            {order.order_number}
+                          </button>
+                        </td>
+
+                        <td className="whitespace-nowrap px-3 py-3.5 text-sm leading-5 tabular-nums text-[#434655]">
+                          {formatDate(order.order_date)}
+                        </td>
+
+                        <td className="px-3 py-3.5 text-sm leading-5 text-[#121C2C]">
+                          <span className="block max-w-[260px] truncate">
+                            {order.customer_name ?? "—"}
+                          </span>
+                        </td>
+
+                        <td className="whitespace-nowrap px-2.5 py-3.5 text-right text-sm leading-5 tabular-nums text-[#434655]">
+                          {formatCurrency(order.net_amount)}
+                        </td>
+
+                        <td className="whitespace-nowrap px-2.5 py-3.5 text-right text-sm leading-5 tabular-nums text-[#434655]">
+                          {formatCurrency(order.vat_amount)}
+                        </td>
+
+                        <td className="whitespace-nowrap px-2.5 py-3.5 text-right text-[13px] font-semibold leading-[18px] tracking-[0.1px] tabular-nums text-[#121C2C]">
+                          {formatCurrency(order.total_amount)}
+                        </td>
+
+                        <td className="px-3 py-3.5">
+                          <span
+                            role="status"
+                            className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium leading-[14px] tracking-[0.2px] ${status.className}`}
+                          >
+                            {status.label}
+                          </span>
+                        </td>
+
+                        <td
+                          className="py-3.5 pl-3 pr-4"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              disabled
+                              aria-label={
+                                isClosed
+                                  ? `Vedi fattura collegata a ${order.order_number}`
+                                  : `Genera DDT per ${order.order_number}`
+                              }
+                              title={
+                                isClosed
+                                  ? "Collegamento fattura non disponibile"
+                                  : "Generazione DDT non disponibile"
+                              }
+                              className={`inline-flex h-8 w-8 items-center justify-center rounded transition duration-150 ${
+                                isClosed
+                                  ? "text-[#006A63] hover:bg-[#99EFE5]"
+                                  : "text-[#0037B0] hover:bg-[#DCE1FF]"
+                              }`}
+                            >
+                              <MaterialIcon
+                                name={isClosed ? "receipt_long" : "local_shipping"}
+                                className="text-[18px]"
+                              />
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-label={`Modifica ordine ${order.order_number}`}
+                              title="Modifica ordine"
+                              onClick={() => setEditTarget(order)}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded text-[#434655] transition duration-150 hover:bg-[#E7EEFF]"
+                            >
+                              <MaterialIcon
+                                name="edit"
+                                className="text-[18px]"
+                              />
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-label={`Elimina ordine ${order.order_number}`}
+                              title="Elimina ordine"
+                              onClick={() => setDeleteTarget(order)}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded text-[#BA1A1A] transition duration-150 hover:bg-[#FFDAD6]"
+                            >
+                              <MaterialIcon
+                                name="delete"
+                                className="text-[18px]"
+                              />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
           </div>
 
-          {hasFilters && (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={resetFilters}
-                className="text-xs font-medium text-[#0037B0] hover:underline"
-              >
-                Azzera filtri
-              </button>
-            </div>
-          )}
-        </div>
+          {/* Paginazione */}
 
-        {/* Tabella ordini */}
+          {!query.isLoading &&
+            !query.isError &&
+            filteredOrders.length > 0 && (
+              <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[#D0D5E2] px-4 py-3">
+                <span className="text-xs leading-4 tracking-[0.1px] tabular-nums text-[#434655]">
+                  Visualizzati{" "}
+                  {(currentPage - 1) * PAGE_SIZE + 1}–
+                  {Math.min(
+                    currentPage * PAGE_SIZE,
+                    filteredOrders.length,
+                  )}{" "}
+                  di {filteredOrders.length} ordini
+                </span>
 
-        <div className="w-full overflow-x-auto">
-          {query.isLoading ? (
-            <div className="px-5 py-16 text-center text-sm text-[#434655]">
-              Caricamento ordini...
-            </div>
-          ) : query.isError ? (
-            <div className="flex flex-col items-center gap-3 px-5 py-16 text-center">
-              <p className="text-sm text-red-700">
-                Impossibile caricare gli ordini.
-              </p>
-
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => query.refetch()}
-              >
-                Riprova
-              </Button>
-            </div>
-          ) : visibleOrders.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 px-5 py-16 text-center">
-              <Package className="size-9 text-[#747686]/50" />
-
-              <p className="font-semibold text-[#121C2C]">
-                Nessun ordine trovato
-              </p>
-
-              <p className="text-sm text-[#434655]">
-                Prova a modificare i filtri di ricerca.
-              </p>
-
-              {hasFilters && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={resetFilters}
-                >
-                  Azzera filtri
-                </Button>
-              )}
-            </div>
-          ) : (
-            <table className="w-full min-w-[1050px] border-collapse text-left">
-              <thead className="border-b border-[#D0D5E2] bg-[#F0F3FF]">
-                <tr>
-                  <th className="w-10 py-3 pl-4 pr-2">
-                    <input
-                      type="checkbox"
-                      aria-label="Seleziona tutti gli ordini"
-                      checked={allVisibleSelected}
-                      onChange={toggleVisibleOrders}
-                      className="size-4 rounded border-[#747686] accent-[#0037B0]"
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={currentPage <= 1}
+                    onClick={() => goToPage(Math.max(1, currentPage - 1))}
+                    className="inline-flex items-center gap-1 rounded border border-[#D0D5E2] bg-[#F0F3FF] px-3 py-1 text-[13px] leading-5 text-[#434655] transition duration-150 hover:bg-[#E7EEFF] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <MaterialIcon
+                      name="chevron_left"
+                      className="text-[18px]"
                     />
-                  </th>
+                    Precedente
+                  </button>
 
-                  <th className="whitespace-nowrap px-2.5 py-3 text-xs font-semibold text-[#434655]">
-                    Numero ordine
-                  </th>
-
-                  <th className="whitespace-nowrap px-2.5 py-3 text-xs font-semibold text-[#434655]">
-                    Data
-                  </th>
-
-                  <th className="px-2.5 py-3 text-xs font-semibold text-[#434655]">
-                    Cliente
-                  </th>
-
-                  <th className="whitespace-nowrap px-2.5 py-3 text-right text-xs font-semibold text-[#434655]">
-                    Imponibile
-                  </th>
-
-                  <th className="whitespace-nowrap px-2.5 py-3 text-right text-xs font-semibold text-[#434655]">
-                    IVA
-                  </th>
-
-                  <th className="whitespace-nowrap px-2.5 py-3 text-right text-xs font-semibold text-[#434655]">
-                    Totale
-                  </th>
-
-                  <th className="whitespace-nowrap px-2.5 py-3 text-xs font-semibold text-[#434655]">
-                    Stato
-                  </th>
-
-                  <th className="whitespace-nowrap py-3 pl-2.5 pr-4 text-right text-xs font-semibold text-[#434655]">
-                    Azioni
-                  </th>
-                </tr>
-              </thead>
-
-              <tbody className="divide-y divide-[#D0D5E2]">
-                {visibleOrders.map((order) => {
-                  const status = getStatusConfig(order.status);
-                  const selected = selectedOrders.includes(order.id);
-                  const isClosed = order.status === "EVASO";
-
-                  return (
-                    <tr
-                      key={order.id}
-                      onClick={() => openOrder(order)}
-                      className={`cursor-pointer transition-colors hover:bg-[#F0F3FF] ${
-                        selected ? "bg-[#DCE1FF]/40" : ""
-                      }`}
-                    >
-                      <td
-                        className="py-3.5 pl-4 pr-2"
-                        onClick={(event) => event.stopPropagation()}
-                      >
-                        <input
-                          type="checkbox"
-                          aria-label={`Seleziona ordine ${order.order_number}`}
-                          checked={selected}
-                          onChange={() => toggleOrder(order.id)}
-                          className="size-4 rounded border-[#747686] accent-[#0037B0]"
-                        />
-                      </td>
-
-                      <td className="px-3 py-3.5">
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            openOrder(order);
-                          }}
-                          className="whitespace-nowrap font-mono text-xs font-medium text-[#121C2C] hover:text-[#0037B0] hover:underline"
-                        >
-                          {order.order_number}
-                        </button>
-                      </td>
-
-                      <td className="whitespace-nowrap px-3 py-3.5 text-sm tabular-nums text-[#434655]">
-                        {formatDate(order.order_date)}
-                      </td>
-
-                      <td className="px-3 py-3.5 text-sm text-[#121C2C]">
-                        <span className="block max-w-[260px] truncate">
-                          {order.customer_name ?? "—"}
-                        </span>
-                      </td>
-
-                      <td className="whitespace-nowrap px-2.5 py-3.5 text-right text-sm tabular-nums text-[#434655]">
-                        {formatCurrency(order.net_amount)}
-                      </td>
-
-                      <td className="whitespace-nowrap px-2.5 py-3.5 text-right text-sm tabular-nums text-[#434655]">
-                        {formatCurrency(order.vat_amount)}
-                      </td>
-
-                      <td className="whitespace-nowrap px-2.5 py-3.5 text-right text-[13px] font-semibold tabular-nums text-[#121C2C]">
-                        {formatCurrency(order.total_amount)}
-                      </td>
-
-                      <td className="px-3 py-3.5">
-                        <span
-                          role="status"
-                          className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium ${status.className}`}
-                        >
-                          {status.label}
-                        </span>
-                      </td>
-
-                      <td
-                        className="py-3.5 pl-3 pr-4"
-                        onClick={(event) => event.stopPropagation()}
-                      >
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            type="button"
-                            disabled
-                            aria-label={
-                              isClosed
-                                ? `Vedi fattura collegata a ${order.order_number}`
-                                : `Genera DDT per ${order.order_number}`
-                            }
-                            title={
-                              isClosed
-                                ? "Collegamento fattura non disponibile"
-                                : "Generazione DDT non disponibile"
-                            }
-                            className={`inline-flex size-8 items-center justify-center rounded transition ${
-                              isClosed
-                                ? "text-[#006A63] hover:bg-[#99EFE5]"
-                                : "text-[#0037B0] hover:bg-[#DCE1FF]"
-                            } disabled:cursor-not-allowed disabled:opacity-70`}
-                          >
-                            {isClosed ? (
-                              <ReceiptText className="size-4" />
-                            ) : (
-                              <Truck className="size-4" />
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            aria-label={`Modifica ordine ${order.order_number}`}
-                            title="Modifica ordine"
-                            onClick={() => setEditTarget(order)}
-                            className="inline-flex size-8 items-center justify-center rounded text-[#434655] transition hover:bg-[#E7EEFF]"
-                          >
-                            <Pencil className="size-4" />
-                          </button>
-
-                          <button
-                            type="button"
-                            aria-label={`Elimina ordine ${order.order_number}`}
-                            title="Elimina ordine"
-                            onClick={() => setDeleteTarget(order)}
-                            className="inline-flex size-8 items-center justify-center rounded text-[#BA1A1A] transition hover:bg-[#FFDAD6]"
-                          >
-                            <Trash2 className="size-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-        </div>
-
-        {/* Paginazione */}
-
-        {!query.isLoading &&
-          !query.isError &&
-          filteredOrders.length > 0 && (
-            <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[#D0D5E2] px-4 py-3">
-              <span className="text-xs tabular-nums text-[#434655]">
-                Visualizzati{" "}
-                {(currentPage - 1) * PAGE_SIZE + 1}–
-                {Math.min(
-                  currentPage * PAGE_SIZE,
-                  filteredOrders.length,
-                )}{" "}
-                di {filteredOrders.length} ordini
-              </span>
-
-              <div className="flex items-center gap-1.5">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={currentPage <= 1}
-                  onClick={() => {
-                    setPage((value) => Math.max(1, value - 1));
-                    setSelectedOrders([]);
-                  }}
-                  className="h-8 rounded border-[#D0D5E2] bg-[#F0F3FF] px-3 text-xs text-[#434655]"
-                >
-                  <ChevronLeft className="size-4" />
-                  Precedente
-                </Button>
-
-                {Array.from({ length: totalPages }, (_, index) => index + 1)
-                  .map((pageNumber) => (
+                  {Array.from(
+                    { length: totalPages },
+                    (_, index) => index + 1,
+                  ).map((pageNumber) => (
                     <button
                       key={pageNumber}
                       type="button"
-                      onClick={() => {
-                        setPage(pageNumber);
-                        setSelectedOrders([]);
-                      }}
-                      className={`inline-flex h-8 min-w-8 items-center justify-center rounded px-2 text-xs font-medium tabular-nums ${
+                      onClick={() => goToPage(pageNumber)}
+                      className={`inline-flex min-w-8 items-center justify-center rounded px-3 py-1 text-[13px] leading-5 tabular-nums transition duration-150 ${
                         currentPage === pageNumber
                           ? "bg-[#0037B0] text-white"
                           : "border border-[#D0D5E2] bg-white text-[#121C2C] hover:bg-[#F0F3FF]"
@@ -958,111 +1019,113 @@ function OrdersPage() {
                     </button>
                   ))}
 
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={currentPage >= totalPages}
-                  onClick={() => {
-                    setPage((value) =>
-                      Math.min(totalPages, value + 1),
-                    );
-                    setSelectedOrders([]);
-                  }}
-                  className="h-8 rounded border-[#D0D5E2] bg-[#F0F3FF] px-3 text-xs text-[#434655]"
-                >
-                  Successiva
-                  <ChevronRight className="size-4" />
-                </Button>
-              </div>
-            </footer>
-          )}
-      </section>
+                  <button
+                    type="button"
+                    disabled={currentPage >= totalPages}
+                    onClick={() =>
+                      goToPage(Math.min(totalPages, currentPage + 1))
+                    }
+                    className="inline-flex items-center gap-1 rounded border border-[#D0D5E2] bg-[#F0F3FF] px-3 py-1 text-[13px] leading-5 text-[#434655] transition duration-150 hover:bg-[#E7EEFF] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Successiva
+                    <MaterialIcon
+                      name="chevron_right"
+                      className="text-[18px]"
+                    />
+                  </button>
+                </div>
+              </footer>
+            )}
+        </section>
 
-      {/* Modifica ordine */}
+        {/* Modifica ordine */}
 
-      {editTarget && editQuery.data && (
-        <OrderEditDialog
-          order={editQuery.data}
-          open={Boolean(editTarget)}
-          onOpenChange={(open) => {
-            if (!open) setEditTarget(null);
-          }}
-          onSaved={() => {
-            void query.refetch();
-            setEditTarget(null);
-          }}
-        />
-      )}
+        {editTarget && editQuery.data && (
+          <OrderEditDialog
+            order={editQuery.data}
+            open={Boolean(editTarget)}
+            onOpenChange={(open) => {
+              if (!open) setEditTarget(null);
+            }}
+            onSaved={() => {
+              void query.refetch();
+              setEditTarget(null);
+            }}
+          />
+        )}
 
-      {editTarget && editQuery.isLoading && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
-          <div className="rounded-md bg-white px-6 py-4 text-sm text-[#434655] shadow-xl">
-            Caricamento dati ordine...
+        {editTarget && editQuery.isLoading && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
+            <div className="rounded-md bg-white px-6 py-4 text-sm text-[#434655] shadow-xl">
+              Caricamento dati ordine...
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {editTarget && editQuery.isError && (
+        {editTarget && editQuery.isError && (
+          <AlertDialog
+            open
+            onOpenChange={(open) => !open && setEditTarget(null)}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  Impossibile aprire l'ordine
+                </AlertDialogTitle>
+
+                <AlertDialogDescription>
+                  {humanizeError(editQuery.error)}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+
+              <AlertDialogFooter>
+                <AlertDialogCancel>Chiudi</AlertDialogCancel>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
+
+        {/* Conferma eliminazione */}
+
         <AlertDialog
-          open
-          onOpenChange={(open) => !open && setEditTarget(null)}
+          open={Boolean(deleteTarget)}
+          onOpenChange={(open) => !open && setDeleteTarget(null)}
         >
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>
-                Impossibile aprire l'ordine
+                Eliminare questo ordine?
               </AlertDialogTitle>
+
               <AlertDialogDescription>
-                {humanizeError(editQuery.error)}
+                L'ordine{" "}
+                <strong>{deleteTarget?.order_number}</strong> verrà eliminato
+                dal database e non comparirà più nelle analisi. L'XML
+                originale non viene modificato.
               </AlertDialogDescription>
             </AlertDialogHeader>
+
+            {remove.isError && (
+              <p className="text-sm text-[#BA1A1A]">
+                {humanizeError(remove.error)}
+              </p>
+            )}
+
             <AlertDialogFooter>
-              <AlertDialogCancel>Chiudi</AlertDialogCancel>
+              <AlertDialogCancel>Annulla</AlertDialogCancel>
+
+              <AlertDialogAction
+                className="bg-[#BA1A1A] text-white hover:bg-[#93000A]"
+                onClick={() =>
+                  deleteTarget && remove.mutate(deleteTarget.id)
+                }
+              >
+                {remove.isPending ? "Eliminazione…" : "Elimina ordine"}
+              </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
-      )}
-
-      {/* Conferma eliminazione */}
-
-      <AlertDialog
-        open={Boolean(deleteTarget)}
-        onOpenChange={(open) => !open && setDeleteTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Eliminare questo ordine?
-            </AlertDialogTitle>
-
-            <AlertDialogDescription>
-              L'ordine{" "}
-              <strong>{deleteTarget?.order_number}</strong> verrà eliminato
-              dal database e non comparirà più nelle analisi. L'XML
-              originale non viene modificato.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-
-          {remove.isError && (
-            <p className="text-sm text-red-700">
-              {humanizeError(remove.error)}
-            </p>
-          )}
-
-          <AlertDialogFooter>
-            <AlertDialogCancel>Annulla</AlertDialogCancel>
-
-            <AlertDialogAction
-              className="bg-red-700 text-white hover:bg-red-800"
-              onClick={() =>
-                deleteTarget && remove.mutate(deleteTarget.id)
-              }
-            >
-              {remove.isPending ? "Eliminazione…" : "Elimina ordine"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+      </main>
+    </>
   );
 }
