@@ -1,12 +1,32 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
-  RefreshCw, Search, Link2, PencilLine, X, Unlink, Save, Upload,
-  FileText, Plus, ArrowUp, ArrowDown, Eye, ReceiptText, Wallet, Clock3,
+  RefreshCw,
+  Search,
+  Link2,
+  PencilLine,
+  X,
+  Unlink,
+  Save,
+  Upload,
+  FileText,
+  Plus,
+  ArrowUp,
+  ArrowDown,
+  Download,
+  ReceiptText,
+  Wallet,
+  Clock3,
 } from "lucide-react";
+
 import { PageHeader } from "@/components/app/page-header";
 import {
-  apiGet, apiPost, apiPostForm, apiPatch, apiDelete, humanizeError,
+  apiGet,
+  apiPost,
+  apiPostForm,
+  apiPatch,
+  apiDelete,
+  humanizeError,
 } from "@/services/api";
 
 export const Route = createFileRoute("/sales-invoices")({
@@ -51,7 +71,7 @@ type Candidate = Movement & {
   counterparty_match: boolean;
 };
 
-type StatusFilter = "all" | "sent" | "paid" | "unreconciled";
+type StatusFilter = "all" | "sent" | "paid" | "expired";
 
 const eur = (value: number) =>
   new Intl.NumberFormat("it-IT", {
@@ -60,7 +80,7 @@ const eur = (value: number) =>
   }).format(Number.isFinite(value) ? value : 0);
 
 const inputClass =
-  "block h-10 w-full rounded-lg border border-[#DCE2EC] bg-white px-3 text-sm text-[#121C2C] outline-none transition placeholder:text-[#98A2B3] focus:border-[#0037B0] focus:ring-2 focus:ring-[#0037B0]/10";
+  "block h-10 w-full rounded-md border border-[#D0D5E2] bg-white px-3 text-sm text-[#121C2C] outline-none transition focus:border-[#0037B0] focus:ring-2 focus:ring-[#0037B0]/10";
 
 const statusLabels: Record<string, string> = {
   IMPORTATA: "Importata",
@@ -77,8 +97,11 @@ const statusLabels: Record<string, string> = {
 
 function formatDate(value?: string | null) {
   if (!value) return "—";
+
   const date = new Date(`${value.slice(0, 10)}T00:00:00`);
+
   if (Number.isNaN(date.getTime())) return value;
+
   return new Intl.DateTimeFormat("it-IT", {
     day: "2-digit",
     month: "2-digit",
@@ -87,27 +110,47 @@ function formatDate(value?: string | null) {
 }
 
 function getStatusLabel(status: string) {
-  return statusLabels[status] ?? status.replaceAll("_", " ").toLowerCase();
+  return (
+    statusLabels[status] ??
+    status.replaceAll("_", " ").toLowerCase()
+  );
 }
 
 function getStatusStyle(status: string) {
   if (status === "INCASSATA") {
-    return "border-[#A8E5D8] bg-[#E7F7F2] text-[#08745D]";
+    return "border-[#99EFE5] bg-[#99EFE5]/40 text-[#006A63]";
   }
+
   if (status === "INCASSO_PARZIALE") {
-    return "border-[#F5D49A] bg-[#FFF7E8] text-[#A65B00]";
+    return "border-amber-200 bg-amber-50 text-amber-800";
   }
-  if (status === "SCADUTA" || status === "ERRORE") {
-    return "border-[#F2C5C5] bg-[#FFF0F0] text-[#B42318]";
+
+  if (
+    status === "SCADUTA" ||
+    status === "ERRORE"
+  ) {
+    return "border-red-200 bg-red-50 text-red-700";
   }
-  if (["INVIATA", "INVIATA_SDI", "TRASMESSA", "CONSEGNATA"].includes(status)) {
-    return "border-[#C7D7FE] bg-[#EEF3FF] text-[#1646A0]";
+
+  if (
+    status === "INVIATA" ||
+    status === "INVIATA_SDI" ||
+    status === "TRASMESSA" ||
+    status === "CONSEGNATA"
+  ) {
+    return "border-blue-200 bg-blue-50 text-[#0037B0]";
   }
-  return "border-[#DCE2EC] bg-[#F4F6FA] text-[#475467]";
+
+  return "border-[#D0D5E2] bg-[#F0F3FF] text-[#434655]";
 }
 
 function isSent(status: string) {
-  return ["INVIATA", "INVIATA_SDI", "TRASMESSA", "CONSEGNATA"].includes(status);
+  return [
+    "INVIATA",
+    "INVIATA_SDI",
+    "TRASMESSA",
+    "CONSEGNATA",
+  ].includes(status);
 }
 
 function getPaidAmount(invoice: Invoice) {
@@ -119,7 +162,11 @@ function getPaidAmount(invoice: Invoice) {
 
 function getOutstandingAmount(invoice: Invoice) {
   if (invoice.status === "INCASSATA") return 0;
-  return Math.max(0, invoice.gross_amount - getPaidAmount(invoice));
+
+  return Math.max(
+    0,
+    invoice.gross_amount - getPaidAmount(invoice),
+  );
 }
 
 function SalesInvoicesPage() {
@@ -130,26 +177,41 @@ function SalesInvoicesPage() {
   const [customerFilter, setCustomerFilter] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [statusFilter, setStatusFilter] =
+    useState<StatusFilter>("all");
+
   const [sortKey, setSortKey] = useState<
-    "issue_date" | "invoice_number" | "customer_name" | "gross_amount" | "status"
+    | "issue_date"
+    | "invoice_number"
+    | "customer_name"
+    | "gross_amount"
+    | "status"
   >("issue_date");
-  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
+
+  const [sortDirection, setSortDirection] =
+    useState<"asc" | "desc">("desc");
+
   const [page, setPage] = useState(1);
   const pageSize = 8;
 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+
   const [selected, setSelected] = useState<number | null>(null);
+  const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<number[]>([]);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [linking, setLinking] = useState<number | null>(null);
+
   const [manualOpen, setManualOpen] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
-  const [editMovement, setEditMovement] = useState<Movement | null>(null);
+  const [editMovement, setEditMovement] =
+    useState<Movement | null>(null);
 
   const [number, setNumber] = useState("");
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(
+    new Date().toISOString().slice(0, 10),
+  );
   const [customer, setCustomer] = useState("");
   const [vat, setVat] = useState("");
   const [net, setNet] = useState("0.00");
@@ -158,9 +220,11 @@ function SalesInvoicesPage() {
 
   async function load() {
     try {
-      const result = await apiGet<Invoice[]>("/api/sales-invoices", {
-        search: search || undefined,
-      });
+      const result = await apiGet<Invoice[]>(
+        "/api/sales-invoices",
+        { search: search || undefined },
+      );
+
       setRows(result);
       setError("");
     } catch (e) {
@@ -178,926 +242,1380 @@ function SalesInvoicesPage() {
 
   useEffect(() => {
     const invoice = rows.find((row) => row.id === selected);
+
     if (selected === null || invoice?.linked_movements.length) {
       setCandidates([]);
       return;
     }
+
     let active = true;
-    apiGet<Candidate[]>(`/api/sales-invoices/${selected}/candidates`)
+
+    apiGet<Candidate[]>(
+      `/api/sales-invoices/${selected}/candidates`,
+    )
       .then((result) => {
         if (active) setCandidates(result);
       })
       .catch((e) => {
         if (active) setError(humanizeError(e));
       });
+
     return () => {
       active = false;
     };
   }, [selected, rows]);
 
   const customers = useMemo(
-    () => Array.from(new Set(rows.map((row) => row.customer_name).filter(Boolean)))
-      .sort((a, b) => a.localeCompare(b, "it")),
+    () =>
+      Array.from(
+        new Set(rows.map((row) => row.customer_name).filter(Boolean)),
+      ).sort((a, b) => a.localeCompare(b, "it")),
     [rows],
   );
 
-  const filteredRows = useMemo(() => rows.filter((row) => {
-    if (customerFilter && row.customer_name !== customerFilter) return false;
-    if (dateFrom && row.issue_date < dateFrom) return false;
-    if (dateTo && row.issue_date > dateTo) return false;
-    if (statusFilter === "sent" && !isSent(row.status)) return false;
-    if (statusFilter === "paid" && row.status !== "INCASSATA") return false;
-    if (statusFilter === "unreconciled" && row.linked_movements.length > 0) return false;
-    return true;
-  }), [rows, customerFilter, dateFrom, dateTo, statusFilter]);
+  const filteredRows = useMemo(() => {
+    return rows.filter((row) => {
+      if (
+        customerFilter &&
+        row.customer_name !== customerFilter
+      ) {
+        return false;
+      }
 
-  const sortedRows = useMemo(() => [...filteredRows].sort((a, b) => {
-    const av = a[sortKey];
-    const bv = b[sortKey];
-    const comparison =
-      typeof av === "number" && typeof bv === "number"
-        ? av - bv
-        : String(av ?? "").localeCompare(String(bv ?? ""), "it", {
-            numeric: true,
-            sensitivity: "base",
-          });
-    return sortDirection === "asc" ? comparison : -comparison;
-  }), [filteredRows, sortKey, sortDirection]);
+      if (dateFrom && row.issue_date < dateFrom) return false;
+      if (dateTo && row.issue_date > dateTo) return false;
 
-  const totalPages = Math.max(1, Math.ceil(sortedRows.length / pageSize));
-  const paginatedRows = sortedRows.slice((page - 1) * pageSize, page * pageSize);
+      if (statusFilter === "sent" && !isSent(row.status)) {
+        return false;
+      }
 
-  const totalGross = rows.reduce((sum, row) => sum + row.gross_amount, 0);
-  const paidInvoices = rows.filter((row) => row.status === "INCASSATA");
-  const unpaidInvoices = rows.filter((row) => row.status !== "INCASSATA");
-  const paidTotal = paidInvoices.reduce((sum, row) => sum + row.gross_amount, 0);
+      if (
+        statusFilter === "paid" &&
+        row.status !== "INCASSATA"
+      ) {
+        return false;
+      }
+
+      if (statusFilter === "expired" && row.status !== "SCADUTA") {
+        return false;
+      }
+
+      return true;
+    });
+  }, [rows, customerFilter, dateFrom, dateTo, statusFilter]);
+
+  const sortedRows = useMemo(() => {
+    return [...filteredRows].sort((a, b) => {
+      const av = a[sortKey];
+      const bv = b[sortKey];
+
+      const comparison =
+        typeof av === "number" && typeof bv === "number"
+          ? av - bv
+          : String(av ?? "").localeCompare(
+              String(bv ?? ""),
+              "it",
+              { numeric: true, sensitivity: "base" },
+            );
+
+      return sortDirection === "asc"
+        ? comparison
+        : -comparison;
+    });
+  }, [filteredRows, sortKey, sortDirection]);
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(sortedRows.length / pageSize),
+  );
+
+  const paginatedRows = sortedRows.slice(
+    (page - 1) * pageSize,
+    page * pageSize,
+  );
+
+  const totalGross = rows.reduce(
+    (sum, row) => sum + row.gross_amount,
+    0,
+  );
+    const paidInvoices = rows.filter(
+    (row) => row.status === "INCASSATA",
+  );
+
+  const unpaidInvoices = rows.filter(
+    (row) => row.status !== "INCASSATA",
+  );
+
+  const overdueInvoices = rows.filter((row) => row.status === "SCADUTA");
+
+  const paidTotal = paidInvoices.reduce(
+    (sum, row) => sum + row.gross_amount,
+    0,
+  );
+
   const outstandingTotal = unpaidInvoices.reduce(
     (sum, row) => sum + getOutstandingAmount(row),
     0,
   );
-  const selectedInvoice = rows.find((row) => row.id === selected);
+
+  const selectedInvoice = rows.find(
+    (row) => row.id === selected,
+  );
+
+  async function manualInvoice(e: FormEvent) {
+    e.preventDefault();
+
+    setBusy(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const result = await apiPost<Invoice>(
+        "/api/sales-invoices/manual",
+        {
+          invoice_number: number,
+          issue_date: date,
+          customer_name: customer,
+          customer_vat: vat || null,
+          net_amount: Number(net || 0),
+          vat_amount: Number(tax || 0),
+          gross_amount: Number(gross),
+          currency: "EUR",
+        },
+      );
+
+      setMessage(
+        `Fattura ${result.invoice_number} inserita manualmente.`,
+      );
+
+      setNumber("");
+      setCustomer("");
+      setVat("");
+      setNet("0.00");
+      setTax("0.00");
+      setGross("");
+      setManualOpen(false);
+
+      await load();
+    } catch (e) {
+      setError(humanizeError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function link(invoiceId: number, movementId: number) {
+    setLinking(movementId);
+    setError("");
+    setMessage("");
+
+    try {
+      await apiPost(
+        `/api/sales-invoices/${invoiceId}/link`,
+        { movement_id: movementId },
+      );
+
+      setMessage("Movimento collegato alla fattura.");
+      setSelected(null);
+
+      await load();
+    } catch (e) {
+      setError(humanizeError(e));
+    } finally {
+      setLinking(null);
+    }
+  }
+
+  async function unlink(
+    invoiceId: number,
+    movement: Movement,
+  ) {
+    if (
+      !window.confirm(
+        `Vuoi scollegare l'incasso del ${formatDate(
+          movement.booking_date,
+        )} di ${eur(movement.amount)} da questa fattura? Il movimento bancario non verrà cancellato.`,
+      )
+    ) {
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    setMessage("");
+
+    try {
+      await apiDelete(
+        `/api/sales-invoices/${invoiceId}/link/${movement.id}`,
+      );
+
+      setMessage(
+        "Collegamento rimosso. Il movimento bancario è rimasto in archivio.",
+      );
+
+      setSelected(null);
+      await load();
+    } catch (e) {
+      setError(humanizeError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveMovement(e: FormEvent) {
+    e.preventDefault();
+
+    if (!editMovement) return;
+
+    setBusy(true);
+    setError("");
+    setMessage("");
+
+    try {
+      await apiPatch(
+        `/api/bank/movements/${editMovement.id}`,
+        {
+          booking_date: editMovement.booking_date,
+          amount: Number(editMovement.amount),
+          counterparty: editMovement.counterparty || "",
+          description: editMovement.description,
+        },
+      );
+
+      setMessage("Incasso aggiornato.");
+      setEditMovement(null);
+
+      await load();
+    } catch (e) {
+      setError(humanizeError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function importSelectedFile(file: File | null) {
+    if (!file) return;
+
+    setImportBusy(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const suffix =
+        file.name.toLowerCase().split(".").pop() || "";
+
+      if (["xls", "xlsx", "xlsm"].includes(suffix)) {
+        const result = await apiPostForm<{ message: string }>(
+          "/api/sales-invoices/import-excel",
+          formData,
+        );
+
+        setMessage(result.message);
+      } else if (["xml", "pdf"].includes(suffix)) {
+        const result = await apiPostForm<{
+          invoice_number: string;
+        }>("/api/sales-invoices/import", formData);
+
+        setMessage(
+          `Fattura ${result.invoice_number} importata correttamente.`,
+        );
+      } else {
+        throw new Error(
+          "Formato non supportato. Seleziona un PDF, XML, XLS o XLSX.",
+        );
+      }
+
+      await load();
+    } catch (e) {
+      setError(humanizeError(e));
+    } finally {
+      setImportBusy(false);
+
+      const element = document.getElementById(
+        "sales-invoice-unified-file",
+      ) as HTMLInputElement | null;
+
+      if (element) element.value = "";
+    }
+  }
+
+  function toggleSort(
+    key:
+      | "issue_date"
+      | "invoice_number"
+      | "customer_name"
+      | "gross_amount"
+      | "status",
+  ) {
+    if (sortKey === key) {
+      setSortDirection((value) =>
+        value === "asc" ? "desc" : "asc",
+      );
+    } else {
+      setSortKey(key);
+      setSortDirection(
+        key === "issue_date" ? "desc" : "asc",
+      );
+    }
+  }
+
+  function sortHeader(
+    key:
+      | "issue_date"
+      | "invoice_number"
+      | "customer_name"
+      | "gross_amount"
+      | "status",
+    label: string,
+  ) {
+    return (
+      <button
+        type="button"
+        onClick={() => toggleSort(key)}
+        className="inline-flex items-center gap-1 font-semibold text-[#434655] hover:text-[#0037B0]"
+        title={`Ordina per ${label}`}
+      >
+        {label}
+
+        {sortKey === key ? (
+          sortDirection === "asc" ? (
+            <ArrowUp className="size-3.5" />
+          ) : (
+            <ArrowDown className="size-3.5" />
+          )
+        ) : (
+          <ArrowDown className="size-3 opacity-30" />
+        )}
+      </button>
+    );
+  }
+
+  const allVisibleSelected = paginatedRows.length > 0 && paginatedRows.every((row) => selectedInvoiceIds.includes(row.id));
+
+  function toggleInvoiceSelection(invoiceId: number) {
+    setSelectedInvoiceIds((current) =>
+      current.includes(invoiceId)
+        ? current.filter((id) => id !== invoiceId)
+        : [...current, invoiceId],
+    );
+  }
+
+  function togglePageSelection() {
+    const pageIds = paginatedRows.map((row) => row.id);
+
+    setSelectedInvoiceIds((current) =>
+      allVisibleSelected
+        ? current.filter((id) => !pageIds.includes(id))
+        : Array.from(new Set([...current, ...pageIds])),
+    );
+  }
+
+  function exportInvoices() {
+    const headers = [
+      "Numero fattura",
+      "Data",
+      "Cliente",
+      "Partita IVA",
+      "Riferimento ordine/DDT",
+      "Imponibile",
+      "IVA",
+      "Totale",
+      "Stato",
+    ];
+
+    const csvRows = sortedRows.map((invoice) => [
+      invoice.invoice_number,
+      invoice.issue_date,
+      invoice.customer_name,
+      invoice.customer_vat ?? "",
+      invoice.statement_reconciliations?.[0]?.document_number ?? "",
+      invoice.net_amount,
+      invoice.vat_amount,
+      invoice.gross_amount,
+      getStatusLabel(invoice.status),
+    ]);
+
+    const csv = [headers, ...csvRows]
+      .map((row) =>
+        row
+          .map(
+            (value) =>
+              `"${String(value ?? "").replaceAll('"', '""')}"`,
+          )
+          .join(";"),
+      )
+      .join("\r\n");
+
+    const blob = new Blob(["\uFEFF", csv], {
+      type: "text/csv;charset=utf-8;",
+    });
+
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "fatture-vendita.csv";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
+
   const statusCounts = {
     all: rows.length,
     sent: rows.filter((row) => isSent(row.status)).length,
     paid: paidInvoices.length,
-    unreconciled: rows.filter((row) => row.linked_movements.length === 0).length,
+    expired: overdueInvoices.length,
   };
-    return (
-    <div className="min-h-full bg-[#F4F6FB] px-4 py-6 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-[1600px] space-y-6">
-        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+
+  return (
+    <main className="mx-auto w-full max-w-[1600px] space-y-6 p-4 text-[#121C2C] md:p-6">
+      <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+        <PageHeader
+          title="Fatture vendita"
+          description="Emetti, trasmetti al Sistema di Interscambio (SDI) e monitora gli incassi delle fatture."
+        />
+
+        <button
+          type="button"
+          onClick={exportInvoices}
+          className="inline-flex h-10 items-center justify-center gap-2 self-start rounded-md border border-[#D0D5E2] bg-white px-4 text-sm font-semibold text-[#121C2C] transition hover:bg-[#F0F3FF]"
+        >
+          <Download className="size-4" />
+          Esporta
+        </button>
+      </div>
+
+      {/* Intestazione e azioni */}
+      <section className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight">
+            Archivio fatture di vendita
+          </h2>
+          <p className="mt-1 text-sm text-[#747686]">
+            Elenco delle fatture importate e inserite manualmente.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <input
+            id="sales-invoice-unified-file"
+            type="file"
+            accept=".pdf,.xml,.xls,.xlsx,.xlsm,application/pdf,application/xml,text/xml,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            className="hidden"
+            disabled={importBusy}
+            onChange={(event) =>
+              void importSelectedFile(
+                event.target.files?.[0] ?? null,
+              )
+            }
+          />
+
+          <button
+            type="button"
+            disabled={importBusy}
+            onClick={() =>
+              document
+                .getElementById("sales-invoice-unified-file")
+                ?.click()
+            }
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-[#D0D5E2] bg-white px-3 text-sm font-medium transition hover:bg-[#F0F3FF] disabled:opacity-50"
+          >
+            <Upload className="size-4 text-[#0037B0]" />
+            {importBusy ? "Importazione…" : "Importa fattura"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setManualOpen(true)}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-[#0037B0] px-4 text-sm font-medium text-white transition hover:bg-[#002B8A]"
+          >
+            <Plus className="size-4" />
+            Nuova fattura
+          </button>
+        </div>
+      </section>
+
+      {/* Messaggi */}
+      {message && (
+        <div
+          role="status"
+          className="rounded-md border border-[#99EFE5] bg-[#99EFE5]/20 p-3 text-sm text-[#006A63]"
+        >
+          {message}
+        </div>
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+        >
+          {error}
+        </div>
+      )}
+            {/* Indicatori economici */}
+      <section className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <article className="flex flex-col justify-between gap-4 rounded-xl border border-[#D0D5E2] bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-semibold text-[#2151DA]">
+              Fatturato emesso
+            </span>
+            <ReceiptText className="size-5 text-[#2151DA]" />
+          </div>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#121C2C]">
-              Fatture vendita
-            </h1>
-            <p className="mt-1 text-sm text-slate-500">
-              Gestisci le fatture emesse, monitora gli incassi e riconcilia i
-              movimenti bancari.
+            <p className="text-2xl font-semibold tabular-nums">
+              {eur(totalGross)}
+            </p>
+            <p className="mt-2 text-xs text-[#747686]">
+              {rows.length} fatture nel periodo attivo
             </p>
           </div>
+        </article>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50">
-              <Upload className="h-4 w-4" />
-              {importBusy ? "Importazione..." : "Importa fatture"}
+        <article className="flex flex-col justify-between gap-4 rounded-xl border border-[#D0D5E2] bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-semibold text-[#D97707]">
+              Da incassare
+            </span>
+            <Clock3 className="size-5 text-[#D97707]" />
+          </div>
+          <div>
+            <p className="text-2xl font-semibold tabular-nums">
+              {eur(outstandingTotal)}
+            </p>
+            <p className="mt-2 text-xs text-[#747686]">
+              {unpaidInvoices.length} fatture
+            </p>
+          </div>
+        </article>
+
+        <article className="flex flex-col justify-between gap-4 rounded-xl border border-[#D0D5E2] bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-semibold text-[#006A63]">
+              Incassate
+            </span>
+            <Wallet className="size-5 text-[#006A63]" />
+          </div>
+          <div>
+            <p className="text-2xl font-semibold tabular-nums">
+              {eur(paidTotal)}
+            </p>
+            <p className="mt-2 text-xs text-[#747686]">
+              {paidInvoices.length} fatture saldate
+            </p>
+          </div>
+        </article>
+
+        <article className="flex flex-col justify-between gap-4 rounded-xl border border-[#D0D5E2] bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-semibold text-red-600">
+              Scadute
+            </span>
+            <Clock3 className="size-5 text-red-600" />
+          </div>
+          <div>
+            <p className="text-2xl font-semibold tabular-nums">
+              {eur(
+                overdueInvoices.reduce(
+                  (sum, row) => sum + getOutstandingAmount(row),
+                  0,
+                ),
+              )}
+            </p>
+            <p className="mt-2 text-xs text-[#747686]">
+              {overdueInvoices.length} fatture scadute
+            </p>
+          </div>
+        </article>
+      </section>
+
+      {/* Archivio e filtri */}
+      <section className="flex flex-col rounded-md border border-[#D0D5E2] bg-white">
+        <div className="space-y-4 border-b border-[#D0D5E2] p-4">
+          {/* Filtri rapidi */}
+          <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="group"
+              aria-label="Filtra fatture per stato"
+            >
+              {(
+                [
+                  ["all", "Tutte"],
+                  ["sent", "Inviate SDI"],
+                  ["paid", "Incassate"],
+                  ["expired", "Scadute"],
+                ] as [StatusFilter, string][]
+              ).map(([key, label]) => {
+                const active = statusFilter === key;
+
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setStatusFilter(key)}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                      active
+                        ? "border-[#0037B0] bg-[#0037B0] text-white"
+                        : "border-[#D0D5E2] bg-[#F0F3FF] text-[#434655] hover:bg-[#E7EEFF]"
+                    }`}
+                  >
+                    {label} ({statusCounts[key]})
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="inline-flex h-9 items-center justify-center gap-2 self-start rounded-md border border-[#D0D5E2] px-3 text-sm font-medium hover:bg-[#F0F3FF] lg:self-auto"
+            >
+              <RefreshCw className="size-4" />
+              Aggiorna elenco
+            </button>
+          </div>
+
+          {/* Ricerca, cliente e date */}
+          <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-2 xl:grid-cols-12">
+            <label className="space-y-1 xl:col-span-5">
+              <span className="text-xs font-semibold text-[#747686]">
+                Cerca fattura
+              </span>
+
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#747686]" />
+
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Numero fattura, cliente o P.IVA..."
+                  className={`${inputClass} pl-9`}
+                />
+              </div>
+            </label>
+
+            <label className="space-y-1 xl:col-span-3">
+              <span className="text-xs font-semibold text-[#747686]">
+                Cliente
+              </span>
+
+              <select
+                value={customerFilter}
+                onChange={(event) =>
+                  setCustomerFilter(event.target.value)
+                }
+                className={inputClass}
+              >
+                <option value="">Tutti i clienti</option>
+
+                {customers.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1 xl:col-span-2">
+              <span className="text-xs font-semibold text-[#747686]">
+                Dal
+              </span>
+
               <input
-                type="file"
-                accept=".xml,.p7m,.pdf,.xls,.xlsx"
-                className="hidden"
-                disabled={importBusy}
-                onChange={(event) => {
-                  void importSelectedFile(event);
-                }}
+                type="date"
+                value={dateFrom}
+                onChange={(event) => setDateFrom(event.target.value)}
+                className={inputClass}
               />
             </label>
 
+            <label className="space-y-1 xl:col-span-2">
+              <span className="text-xs font-semibold text-[#747686]">
+                Al
+              </span>
+
+              <input
+                type="date"
+                value={dateTo}
+                onChange={(event) => setDateTo(event.target.value)}
+                className={inputClass}
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Tabella fatture */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D0D5E2] px-4 py-3">
+          <span className="text-xs font-medium text-[#747686]">
+            {selectedInvoiceIds.length === 0
+              ? "Nessuna fattura selezionata"
+              : `${selectedInvoiceIds.length} fatture selezionate`}
+          </span>
+
+          {selectedInvoiceIds.length > 0 && (
             <button
               type="button"
-              onClick={() => setManualOpen(true)}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#0037B0] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#002d91]"
+              onClick={() => setSelectedInvoiceIds([])}
+              className="text-xs font-semibold text-[#0037B0] hover:underline"
             >
-              <Plus className="h-4 w-4" />
-              Nuova fattura
+              Annulla selezione
             </button>
-          </div>
+          )}
         </div>
 
-        {message && (
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-            {message}
-          </div>
-        )}
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[1180px] text-left text-sm">
+            <thead className="border-b border-[#D0D5E2] bg-[#F0F3FF]">
+              <tr>
+                <th className="w-12 px-4 py-3">
+                  <input
+                    type="checkbox"
+                    aria-label="Seleziona tutte le fatture della pagina"
+                    checked={allVisibleSelected}
+                    onChange={togglePageSelection}
+                    className="size-4 rounded border-[#AAB3C5] text-[#0037B0] focus:ring-[#0037B0]"
+                  />
+                </th>
+                <th className="px-3 py-3">
+                  {sortHeader("invoice_number", "Numero fattura")}
+                </th>
+                <th className="px-3 py-3">
+                  {sortHeader("issue_date", "Data")}
+                </th>
+                <th className="px-3 py-3">
+                  {sortHeader("customer_name", "Cliente")}
+                </th>
+                <th className="px-3 py-3">Rif. Ordine / DDT</th>
+                <th className="px-3 py-3 text-right">
+                  {sortHeader("gross_amount", "Totale")}
+                </th>
+                <th className="px-3 py-3">
+                  {sortHeader("status", "Stato SDI / Incasso")}
+                </th>
+                <th className="px-4 py-3 text-right">Azioni</th>
+              </tr>
+            </thead>
 
-        {error && (
-          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            {error}
-          </div>
-        )}
+            <tbody>
+              {paginatedRows.map((invoice) => {
+                const linked = invoice.linked_movements.length > 0;
+                const statementReference =
+                  invoice.statement_reconciliations?.[0]?.document_number;
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-sm">
-            <div className="flex items-start justify-between">
-              <div>
-                <p className="text-sm font-medium text-slate-500">
-                  Fatturato emesso
-                </p>
-                <p className="mt-2 text-2xl font-bold tracking-tight text-[#121C2C]">
-                  {eur(totalGross)}
-                </p>
-              </div>
-              <div className="rounded-lg bg-blue-50 p-2.5 text-[#0037B0]">
-                <ReceiptText className="h-5 w-5" />
-              </div>
-            </div>
-            <p className="mt-3 text-xs text-slate-400">
-              Totale fatture presenti in archivio
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-sm">
-            <div className="flex items-start justify-between">
-              <div>
-                <p className="text-sm font-medium text-slate-500">
-                  Da incassare
-                </p>
-                <p className="mt-2 text-2xl font-bold tracking-tight text-[#D97707]">
-                  {eur(outstandingTotal)}
-                </p>
-              </div>
-              <div className="rounded-lg bg-orange-50 p-2.5 text-[#D97707]">
-                <Clock3 className="h-5 w-5" />
-              </div>
-            </div>
-            <p className="mt-3 text-xs text-slate-400">
-              Importo ancora da riscuotere
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-sm">
-            <div className="flex items-start justify-between">
-              <div>
-                <p className="text-sm font-medium text-slate-500">
-                  Incassate
-                </p>
-                <p className="mt-2 text-2xl font-bold tracking-tight text-[#006A63]">
-                  {eur(paidTotal)}
-                </p>
-              </div>
-              <div className="rounded-lg bg-emerald-50 p-2.5 text-[#006A63]">
-                <Wallet className="h-5 w-5" />
-              </div>
-            </div>
-            <p className="mt-3 text-xs text-slate-400">
-              {paidInvoices} fatture con incassi registrati
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-sm">
-            <div className="flex items-start justify-between">
-              <div>
-                <p className="text-sm font-medium text-slate-500">
-                  Da riconciliare
-                </p>
-                <p className="mt-2 text-2xl font-bold tracking-tight text-[#121C2C]">
-                  {unpaidInvoices}
-                </p>
-              </div>
-              <div className="rounded-lg bg-violet-50 p-2.5 text-violet-700">
-                <Link2 className="h-5 w-5" />
-              </div>
-            </div>
-            <p className="mt-3 text-xs text-slate-400">
-              Fatture senza riconciliazione completa
-            </p>
-          </div>
-        </div>
-
-        <section className="overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-sm">
-          <div className="border-b border-slate-200 px-5 py-5 sm:px-6">
-            <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-              <div>
-                <h2 className="text-lg font-bold text-[#121C2C]">
-                  Archivio fatture
-                </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  Elenco delle fatture di vendita e relativo stato di pagamento.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void load()}
-                disabled={busy}
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
-              >
-                <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />
-                Aggiorna elenco
-              </button>
-            </div>
-
-            <div className="mt-5 flex flex-wrap gap-2">
-              {[
-                { value: "all", label: "Tutte", count: statusCounts.all },
-                { value: "sent", label: "Inviate SDI", count: statusCounts.sent },
-                { value: "paid", label: "Incassate", count: statusCounts.paid },
-                {
-                  value: "unreconciled",
-                  label: "Da riconciliare",
-                  count: statusCounts.unreconciled,
-                },
-              ].map((tab) => (
-                <button
-                  key={tab.value}
-                  type="button"
-                  onClick={() => {
-                    setStatusFilter(tab.value as StatusFilter);
-                    setPage(1);
-                  }}
-                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition ${
-                    statusFilter === tab.value
-                      ? "bg-[#0037B0] text-white shadow-sm"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                  }`}
-                >
-                  {tab.label}
-                  <span
-                    className={`rounded-md px-1.5 py-0.5 text-xs ${
-                      statusFilter === tab.value
-                        ? "bg-white/20 text-white"
-                        : "bg-white text-slate-500"
-                    }`}
+                return (
+                  <tr
+                    key={invoice.id}
+                    onClick={() =>
+                      navigate({
+                        to: "/sales-invoices/$id",
+                        params: { id: String(invoice.id) },
+                      })
+                    }
+                    className="cursor-pointer border-b border-[#E7EAF1] transition-colors duration-150 hover:bg-[#F0F3FF]"
                   >
-                    {tab.count}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 border-b border-slate-200 bg-[#FAFBFD] p-5 md:grid-cols-2 xl:grid-cols-4">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Cerca fattura, cliente..."
-                className={`${inputClass} pl-9`}
-              />
-            </div>
-
-            <select
-              value={customerFilter}
-              onChange={(event) => setCustomerFilter(event.target.value)}
-              className={inputClass}
-            >
-              <option value="">Tutti i clienti</option>
-              {customers.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-
-            <input
-              type="date"
-              value={dateFrom}
-              onChange={(event) => setDateFrom(event.target.value)}
-              aria-label="Data iniziale"
-              className={inputClass}
-            />
-
-            <input
-              type="date"
-              value={dateTo}
-              onChange={(event) => setDateTo(event.target.value)}
-              aria-label="Data finale"
-              className={inputClass}
-            />
-          </div>
-                    <div className="overflow-x-auto">
-            <table className="w-full min-w-[1050px] border-collapse text-left">
-              <thead>
-                <tr className="border-b border-slate-200 bg-[#F8FAFC] text-xs font-bold uppercase tracking-wider text-slate-500">
-                  <th className="px-5 py-4">
-                    {sortHeader("invoice_number", "Numero fattura")}
-                  </th>
-                  <th className="px-5 py-4">
-                    {sortHeader("issue_date", "Data emissione")}
-                  </th>
-                  <th className="px-5 py-4">
-                    {sortHeader("customer_name", "Cliente")}
-                  </th>
-                  <th className="px-5 py-4">Riferimento documento</th>
-                  <th className="px-5 py-4 text-right">
-                    {sortHeader("gross_amount", "Importo")}
-                  </th>
-                  <th className="px-5 py-4">Stato</th>
-                  <th className="px-5 py-4 text-right">Azioni</th>
-                </tr>
-              </thead>
-
-              <tbody className="divide-y divide-slate-100">
-                {busy && rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-5 py-14 text-center">
-                      <RefreshCw className="mx-auto h-6 w-6 animate-spin text-[#0037B0]" />
-                      <p className="mt-3 text-sm text-slate-500">
-                        Caricamento fatture...
-                      </p>
+                    <td
+                      className="px-4 py-3.5"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={`Seleziona fattura ${invoice.invoice_number}`}
+                        checked={selectedInvoiceIds.includes(invoice.id)}
+                        onChange={() => toggleInvoiceSelection(invoice.id)}
+                        className="size-4 rounded border-[#AAB3C5] text-[#0037B0] focus:ring-[#0037B0]"
+                      />
                     </td>
-                  </tr>
-                ) : paginatedRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-5 py-14 text-center">
-                      <FileText className="mx-auto h-8 w-8 text-slate-300" />
-                      <p className="mt-3 text-sm font-semibold text-slate-600">
-                        Nessuna fattura trovata
-                      </p>
-                      <p className="mt-1 text-xs text-slate-400">
-                        Modifica i filtri oppure importa una nuova fattura.
-                      </p>
-                    </td>
-                  </tr>
-                ) : (
-                  paginatedRows.map((invoice) => {
-                    const paid = getPaidAmount(invoice);
-                    const outstanding = getOutstandingAmount(invoice);
-                    const isPaid = outstanding <= 0.01;
-                    const sent = isSent(invoice);
 
-                    return (
-                      <tr
-                        key={invoice.id}
-                        onClick={() =>
-                          navigate({
-                            to: "/sales-invoices/$id",
-                            params: { id: String(invoice.id) },
-                          })
-                        }
-                        className="group cursor-pointer transition hover:bg-[#F6F8FC]"
+                    <td className="px-3 py-3.5">
+                      <span className="font-mono text-xs font-semibold text-[#0037B0]">
+                        {invoice.invoice_number}
+                      </span>
+                    </td>
+
+                    <td className="whitespace-nowrap px-3 py-3.5 text-[#434655]">
+                      {formatDate(invoice.issue_date)}
+                    </td>
+
+                    <td className="max-w-[260px] px-3 py-3.5">
+                      <p className="truncate font-medium text-[#121C2C]">
+                        {invoice.customer_name}
+                      </p>
+                      {invoice.customer_vat && (
+                        <p className="mt-1 text-xs text-[#747686]">
+                          P.IVA {invoice.customer_vat}
+                        </p>
+                      )}
+                    </td>
+
+                    <td className="px-3 py-3.5">
+                      {statementReference ? (
+                        <span className="font-mono text-xs text-[#434655]">
+                          {statementReference}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-[#747686]">—</span>
+                      )}
+                    </td>
+
+                    <td className="whitespace-nowrap px-3 py-3.5 text-right font-semibold tabular-nums">
+                      {eur(invoice.gross_amount)}
+                    </td>
+
+                    <td className="px-3 py-3.5">
+                      <span
+                        className={`inline-flex whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-semibold ${getStatusStyle(invoice.status)}`}
                       >
-                        <td className="px-5 py-4">
-                          <div className="font-semibold text-[#0037B0] group-hover:underline">
-                            {invoice.invoice_number}
-                          </div>
-                          <div className="mt-1 text-xs text-slate-400">
-                            ID {invoice.id}
-                          </div>
-                        </td>
+                        {getStatusLabel(invoice.status)}
+                      </span>
+                    </td>
 
-                        <td className="whitespace-nowrap px-5 py-4 text-sm text-slate-600">
-                          {formatDate(invoice.issue_date)}
-                        </td>
+                    <td
+                      className="px-4 py-3.5"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <div className="flex items-center justify-end gap-1">
+                        {!linked && (
+                          <button
+                            type="button"
+                            title="Trova incassi da collegare"
+                            aria-label={`Riconcilia fattura ${invoice.invoice_number}`}
+                            onClick={() =>
+                              setSelected(
+                                selected === invoice.id ? null : invoice.id,
+                              )
+                            }
+                            className="inline-flex size-8 items-center justify-center rounded text-[#006A63] transition hover:bg-[#99EFE5]/40"
+                          >
+                            <Link2 className="size-4" />
+                          </button>
+                        )}
 
-                        <td className="px-5 py-4">
-                          <div className="max-w-[260px] truncate text-sm font-semibold text-[#121C2C]">
-                            {invoice.customer_name}
-                          </div>
-                          <div className="mt-1 text-xs text-slate-400">
-                            {invoice.customer_vat || invoice.customer_cf || "—"}
-                          </div>
-                        </td>
-
-                        <td className="px-5 py-4">
-                          <div className="max-w-[220px] truncate text-sm text-slate-600">
-                            {invoice.source_filename || "—"}
-                          </div>
-                          <div className="mt-1 text-xs uppercase text-slate-400">
-                            {invoice.source_format || "Manuale"}
-                          </div>
-                        </td>
-
-                        <td className="whitespace-nowrap px-5 py-4 text-right">
-                          <div className="text-sm font-bold tabular-nums text-[#121C2C]">
-                            {eur(invoice.gross_amount)}
-                          </div>
-                          {paid > 0 && !isPaid && (
-                            <div className="mt-1 text-xs tabular-nums text-[#006A63]">
-                              Incassato {eur(paid)}
-                            </div>
-                          )}
-                        </td>
-
-                        <td className="px-5 py-4">
-                          {isPaid ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
-                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                              Incassata
-                            </span>
-                          ) : sent ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">
-                              <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />
-                              Inviata SDI
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-2.5 py-1 text-xs font-semibold text-orange-700">
-                              <span className="h-1.5 w-1.5 rounded-full bg-orange-500" />
-                              Da riconciliare
-                            </span>
-                          )}
-                          {outstanding > 0.01 && paid > 0 && (
-                            <div className="mt-1 text-xs text-slate-400">
-                              Residuo {eur(outstanding)}
-                            </div>
-                          )}
-                        </td>
-
-                        <td
-                          className="px-5 py-4"
-                          onClick={(event) => event.stopPropagation()}
-                        >
-                          <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              title="Apri fattura"
-                              onClick={() =>
-                                navigate({
-                                  to: "/sales-invoices/$id",
-                                  params: { id: String(invoice.id) },
-                                })
-                              }
-                              className="rounded-lg p-2 text-slate-500 transition hover:bg-blue-50 hover:text-[#0037B0]"
-                            >
-                              <Eye className="h-4 w-4" />
-                            </button>
-
-                            <button
-                              type="button"
-                              title="Riconcilia incasso"
-                              onClick={() => {
-                                setSelected(invoice.id);
-                                setError("");
-                              }}
-                              className="rounded-lg p-2 text-slate-500 transition hover:bg-emerald-50 hover:text-[#006A63]"
-                            >
-                              <Link2 className="h-4 w-4" />
-                            </button>
-
-                            {invoice.linked_movements?.map((movement) => (
-                              <button
+                        {linked && (
+                          <div className="flex flex-col items-end gap-2">
+                            {invoice.linked_movements.map((movement) => (
+                              <div
                                 key={movement.id}
-                                type="button"
-                                title={`Modifica movimento ${movement.id}`}
-                                onClick={() => setEditMovement(movement)}
-                                className="rounded-lg p-2 text-slate-500 transition hover:bg-orange-50 hover:text-orange-700"
+                                className="flex flex-wrap items-center justify-end gap-1"
                               >
-                                <PencilLine className="h-4 w-4" />
-                              </button>
+                                <span className="mr-1 text-xs text-[#006A63]">
+                                  {formatDate(movement.booking_date)} ·{" "}
+                                  {eur(movement.amount)}
+                                </span>
+
+                                <button
+                                  type="button"
+                                  title="Modifica incasso"
+                                  aria-label="Modifica incasso"
+                                  onClick={() =>
+                                    setEditMovement({ ...movement })
+                                  }
+                                  className="inline-flex size-8 items-center justify-center rounded text-[#0037B0] transition hover:bg-[#DCE1FF]"
+                                >
+                                  <PencilLine className="size-4" />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  title="Scollega incasso"
+                                  aria-label="Scollega incasso"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void unlink(invoice.id, movement)
+                                  }
+                                  className="inline-flex size-8 items-center justify-center rounded text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+                                >
+                                  <Unlink className="size-4" />
+                                </button>
+                              </div>
                             ))}
                           </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="flex flex-col items-center justify-between gap-3 border-t border-slate-200 px-5 py-4 sm:flex-row">
-            <p className="text-sm text-slate-500">
-              Visualizzate{" "}
-              <span className="font-semibold text-slate-700">
-                {sortedRows.length === 0 ? 0 : (page - 1) * pageSize + 1}
-                {"–"}
-                {Math.min(page * pageSize, sortedRows.length)}
-              </span>{" "}
-              di{" "}
-              <span className="font-semibold text-slate-700">
-                {sortedRows.length}
-              </span>{" "}
-              fatture
-            </p>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={page <= 1}
-                onClick={() => setPage((current) => Math.max(1, current - 1))}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Precedente
-              </button>
-              <span className="px-2 text-sm font-semibold tabular-nums text-slate-600">
-                {page} / {totalPages}
-              </span>
-              <button
-                type="button"
-                disabled={page >= totalPages}
-                onClick={() =>
-                  setPage((current) => Math.min(totalPages, current + 1))
-                }
-                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Successiva
-              </button>
-            </div>
-          </div>
-        </section>
-
-        {selectedInvoice && (
-          <section className="overflow-hidden rounded-xl border border-[#B8D7D2] bg-white shadow-sm">
-            <div className="flex flex-col justify-between gap-3 border-b border-slate-100 bg-[#F3FAF8] px-5 py-4 sm:flex-row sm:items-center">
-              <div>
-                <h3 className="font-bold text-[#121C2C]">
-                  Riconciliazione bancaria
-                </h3>
-                <p className="mt-1 text-sm text-slate-500">
-                  Fattura {selectedInvoice.invoice_number} ·{" "}
-                  {selectedInvoice.customer_name}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelected(null)}
-                className="self-start rounded-lg p-2 text-slate-500 transition hover:bg-white hover:text-slate-800 sm:self-auto"
-                aria-label="Chiudi riconciliazione"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="p-5">
-              <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="rounded-lg bg-slate-50 p-3">
-                  <p className="text-xs text-slate-500">Totale fattura</p>
-                  <p className="mt-1 font-bold text-[#121C2C]">
-                    {eur(selectedInvoice.gross_amount)}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-slate-50 p-3">
-                  <p className="text-xs text-slate-500">Già incassato</p>
-                  <p className="mt-1 font-bold text-[#006A63]">
-                    {eur(getPaidAmount(selectedInvoice))}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-slate-50 p-3">
-                  <p className="text-xs text-slate-500">Residuo</p>
-                  <p className="mt-1 font-bold text-[#D97707]">
-                    {eur(getOutstandingAmount(selectedInvoice))}
-                  </p>
-                </div>
-              </div>
-
-              <h4 className="mb-3 text-sm font-semibold text-slate-700">
-                Movimenti bancari suggeriti
-              </h4>
-
-              {candidates.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-slate-500">
-                  Nessun movimento bancario compatibile trovato.
-                </p>
-              ) : (
-                <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-                  {candidates.map((candidate) => (
-                    <div
-                      key={candidate.id}
-                      className="flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center"
-                    >
-                      <div>
-                        <p className="text-sm font-semibold text-[#121C2C]">
-                          {candidate.counterparty || "Controparte non indicata"}
-                        </p>
-                        <p className="mt-1 text-xs text-slate-500">
-                          {formatDate(candidate.booking_date)} ·{" "}
-                          {candidate.description}
-                        </p>
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          {candidate.amount_match && (
-                            <span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700">
-                              Importo compatibile
-                            </span>
-                          )}
-                          {candidate.counterparty_match && (
-                            <span className="rounded-full bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700">
-                              Cliente compatibile
-                            </span>
-                          )}
-                        </div>
+                        )}
                       </div>
+                    </td>
+                  </tr>
+                );
+              })}
 
-                      <div className="flex items-center justify-between gap-4 sm:justify-end">
-                        <span className="whitespace-nowrap text-sm font-bold tabular-nums text-[#121C2C]">
-                          {eur(candidate.amount)}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={linking}
-                          onClick={() => void link(candidate.id)}
-                          className="rounded-lg bg-[#006A63] px-3 py-2 text-sm font-semibold text-white transition hover:bg-[#00564F] disabled:opacity-50"
-                        >
-                          Collega
-                        </button>
-                      </div>
+              {paginatedRows.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="px-4 py-14 text-center">
+                    <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
+                      <FileText className="size-9 text-[#A1ABC0]" />
+                      <p className="font-semibold text-[#121C2C]">
+                        Nessuna fattura trovata
+                      </p>
+                      <p className="text-sm text-[#747686]">
+                        Modifica i filtri di ricerca oppure importa una nuova fattura.
+                      </p>
                     </div>
-                  ))}
-                </div>
+                  </td>
+                </tr>
               )}
-            </div>
-          </section>
-        )}
-                {manualOpen && (
-          <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/40">
+            </tbody>
+          </table>
+        </div>
+
+        {/* Paginazione */}
+        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[#D0D5E2] px-4 py-3">
+          <span className="text-xs text-[#747686]">
+            {sortedRows.length === 0
+              ? "Nessuna fattura visualizzata"
+              : `Visualizzate ${
+                  (page - 1) * pageSize + 1
+                }–${Math.min(
+                  page * pageSize,
+                  sortedRows.length,
+                )} di ${sortedRows.length} fatture`}
+          </span>
+
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              aria-label="Chiudi finestra"
-              onClick={() => setManualOpen(false)}
-              className="absolute inset-0 cursor-default"
-            />
+              disabled={page <= 1}
+              onClick={() =>
+                setPage((value) => Math.max(1, value - 1))
+              }
+              className="rounded-md border border-[#D0D5E2] px-3 py-1.5 text-xs font-medium transition hover:bg-[#F0F3FF] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Precedente
+            </button>
 
-            <div className="relative flex h-full w-full max-w-xl flex-col bg-white shadow-2xl">
-              <div className="flex items-center justify-between border-b border-slate-200 px-6 py-5">
-                <div>
-                  <h2 className="text-lg font-bold text-[#121C2C]">
-                    Nuova fattura
-                  </h2>
-                  <p className="mt-1 text-sm text-slate-500">
-                    Inserisci manualmente i dati della fattura di vendita.
-                  </p>
+            {Array.from(
+              { length: totalPages },
+              (_, index) => index + 1,
+            )
+              .filter(
+                (number) =>
+                  number === 1 ||
+                  number === totalPages ||
+                  Math.abs(number - page) <= 1,
+              )
+              .map((number, index, visiblePages) => (
+                <span key={number} className="contents">
+                  {index > 0 &&
+                    number - visiblePages[index - 1] > 1 && (
+                      <span className="px-1 text-xs text-[#747686]">
+                        …
+                      </span>
+                    )}
+
+                  <button
+                    type="button"
+                    onClick={() => setPage(number)}
+                    className={`min-w-8 rounded-md border px-2.5 py-1.5 text-xs font-semibold ${
+                      page === number
+                        ? "border-[#0037B0] bg-[#0037B0] text-white"
+                        : "border-[#D0D5E2] bg-white text-[#434655] hover:bg-[#F0F3FF]"
+                    }`}
+                  >
+                    {number}
+                  </button>
+                </span>
+              ))}
+
+            <button
+              type="button"
+              disabled={page >= totalPages}
+              onClick={() =>
+                setPage((value) =>
+                  Math.min(totalPages, value + 1),
+                )
+              }
+              className="rounded-md border border-[#D0D5E2] px-3 py-1.5 text-xs font-medium transition hover:bg-[#F0F3FF] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Successiva
+            </button>
+          </div>
+        </footer>
+      </section>
+
+      {/* Movimenti bancari candidati */}
+      {selectedInvoice && (
+        <section className="space-y-4 rounded-md border border-[#D0D5E2] bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-semibold">
+                Movimenti bancari candidati
+              </h3>
+
+              <p className="mt-1 text-sm text-[#747686]">
+                Fattura {selectedInvoice.invoice_number} ·{" "}
+                {selectedInvoice.customer_name}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSelected(null)}
+              className="inline-flex items-center gap-1 rounded-md border border-[#D0D5E2] px-3 py-2 text-xs font-medium hover:bg-[#F0F3FF]"
+            >
+              <X className="size-3.5" />
+              Chiudi proposte
+            </button>
+          </div>
+
+          <p className="text-xs text-[#747686]">
+            Le proposte sono suggerimenti basati su importo e controparte.
+            Verifica i dati prima di collegare un incasso.
+          </p>
+
+          {candidates.length === 0 ? (
+            <div className="rounded-md border border-dashed border-[#D0D5E2] p-6 text-center text-sm text-[#747686]">
+              Nessun candidato individuato automaticamente.
+            </div>
+          ) : (
+            <div className="divide-y divide-[#E7EAF1]">
+              {candidates.map((candidate) => (
+                <div
+                  key={candidate.id}
+                  className="flex flex-col justify-between gap-3 py-4 sm:flex-row sm:items-center"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold">
+                      {formatDate(candidate.booking_date)} ·{" "}
+                      {eur(candidate.amount)}
+                    </p>
+
+                    <p className="mt-1 text-sm text-[#434655]">
+                      {candidate.counterparty ||
+                        "Controparte non rilevata"}
+                    </p>
+
+                    <p className="mt-1 truncate text-xs text-[#747686]">
+                      {candidate.description}
+                    </p>
+
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {candidate.amount_match && (
+                        <span className="rounded-full bg-[#99EFE5]/40 px-2.5 py-1 text-xs font-medium text-[#006A63]">
+                          Importo corrispondente
+                        </span>
+                      )}
+
+                      {candidate.counterparty_match && (
+                        <span className="rounded-full bg-[#DCE1FF] px-2.5 py-1 text-xs font-medium text-[#0037B0]">
+                          Controparte simile
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={linking === candidate.id}
+                    onClick={() =>
+                      void link(selectedInvoice.id, candidate.id)
+                    }
+                    className="inline-flex shrink-0 items-center justify-center gap-2 rounded-md bg-[#0037B0] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#002B8A] disabled:opacity-50"
+                  >
+                    <Link2 className="size-4" />
+                    {linking === candidate.id
+                      ? "Collegamento…"
+                      : "Collega incasso"}
+                  </button>
                 </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Inserimento manuale */}
+      {manualOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#121C2C]/50"
+          onClick={() => setManualOpen(false)}
+        >
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label="Inserimento manuale fattura"
+            onClick={(event) => event.stopPropagation()}
+            className="absolute right-0 top-0 h-full w-full max-w-xl overflow-y-auto border-l border-[#D0D5E2] bg-white p-6 shadow-xl"
+          >
+            <div className="mb-6 flex items-center justify-between">
+              <div>
+                <h2 className="text-xl font-semibold">
+                  Nuova fattura
+                </h2>
+
+                <p className="mt-1 text-sm text-[#747686]">
+                  Inserimento manuale dei dati della fattura.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                aria-label="Chiudi"
+                onClick={() => setManualOpen(false)}
+                className="rounded-md p-2 hover:bg-[#F0F3FF]"
+              >
+                <X className="size-5" />
+              </button>
+            </div>
+
+            <form onSubmit={manualInvoice} className="space-y-5">
+              <div className="grid gap-4 sm:grid-cols-2">
+                                <label className="space-y-1.5 text-sm">
+                  <span className="font-medium">Numero fattura</span>
+
+                  <input
+                    required
+                    value={number}
+                    onChange={(event) =>
+                      setNumber(event.target.value)
+                    }
+                    className={inputClass}
+                  />
+                </label>
+
+                <label className="space-y-1.5 text-sm">
+                  <span className="font-medium">Data fattura</span>
+
+                  <input
+                    required
+                    type="date"
+                    value={date}
+                    onChange={(event) =>
+                      setDate(event.target.value)
+                    }
+                    className={inputClass}
+                  />
+                </label>
+
+                <label className="space-y-1.5 text-sm sm:col-span-2">
+                  <span className="font-medium">
+                    Cliente / destinatario
+                  </span>
+
+                  <input
+                    required
+                    value={customer}
+                    onChange={(event) =>
+                      setCustomer(event.target.value)
+                    }
+                    className={inputClass}
+                  />
+                </label>
+
+                <label className="space-y-1.5 text-sm sm:col-span-2">
+                  <span className="font-medium">
+                    Partita IVA cliente
+                  </span>
+
+                  <input
+                    value={vat}
+                    onChange={(event) =>
+                      setVat(event.target.value)
+                    }
+                    className={inputClass}
+                  />
+                </label>
+
+                <label className="space-y-1.5 text-sm">
+                  <span className="font-medium">Imponibile (€)</span>
+
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={net}
+                    onChange={(event) =>
+                      setNet(event.target.value)
+                    }
+                    className={inputClass}
+                  />
+                </label>
+
+                <label className="space-y-1.5 text-sm">
+                  <span className="font-medium">IVA (€)</span>
+
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={tax}
+                    onChange={(event) =>
+                      setTax(event.target.value)
+                    }
+                    className={inputClass}
+                  />
+                </label>
+
+                <label className="space-y-1.5 text-sm sm:col-span-2">
+                  <span className="font-medium">
+                    Totale fattura (€)
+                  </span>
+
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={gross}
+                    onChange={(event) =>
+                      setGross(event.target.value)
+                    }
+                    className={inputClass}
+                  />
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-[#D0D5E2] pt-5">
                 <button
                   type="button"
                   onClick={() => setManualOpen(false)}
-                  className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100"
-                  aria-label="Chiudi"
+                  className="rounded-md border border-[#D0D5E2] px-4 py-2 text-sm font-medium hover:bg-[#F0F3FF]"
                 >
-                  <X className="h-5 w-5" />
+                  Annulla
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex items-center gap-2 rounded-md bg-[#0037B0] px-4 py-2 text-sm font-medium text-white hover:bg-[#002B8A] disabled:opacity-50"
+                >
+                  <Save className="size-4" />
+                  {busy ? "Salvataggio…" : "Salva fattura"}
                 </button>
               </div>
+            </form>
+          </aside>
+        </div>
+      )}
 
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void manualInvoice();
-                }}
-                className="flex min-h-0 flex-1 flex-col"
+      {/* Modifica movimento bancario */}
+      {editMovement && (
+        <div
+          className="fixed inset-0 z-50 bg-[#121C2C]/50"
+          onClick={() => setEditMovement(null)}
+        >
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label="Modifica incasso"
+            onClick={(event) => event.stopPropagation()}
+            className="absolute right-0 top-0 h-full w-full max-w-lg overflow-y-auto border-l border-[#D0D5E2] bg-white p-6 shadow-xl"
+          >
+            <div className="mb-6 flex items-center justify-between">
+              <div>
+                <h2 className="text-xl font-semibold">
+                  Modifica incasso
+                </h2>
+
+                <p className="mt-1 text-sm text-[#747686]">
+                  Modifica i dati del movimento bancario collegato.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setEditMovement(null)}
+                className="rounded-md p-2 hover:bg-[#F0F3FF]"
               >
-                <div className="flex-1 space-y-5 overflow-y-auto p-6">
-                  <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                      Numero fattura
-                    </label>
-                    <input
-                      value={number}
-                      onChange={(event) => setNumber(event.target.value)}
-                      required
-                      placeholder="Es. 2026/001"
-                      className={inputClass}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                      Data emissione
-                    </label>
-                    <input
-                      type="date"
-                      value={date}
-                      onChange={(event) => setDate(event.target.value)}
-                      required
-                      className={inputClass}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                      Cliente
-                    </label>
-                    <input
-                      value={customer}
-                      onChange={(event) => setCustomer(event.target.value)}
-                      required
-                      placeholder="Nome o ragione sociale"
-                      className={inputClass}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                      Partita IVA / Codice fiscale
-                    </label>
-                    <input
-                      value={vat}
-                      onChange={(event) => setVat(event.target.value)}
-                      placeholder="Identificativo fiscale"
-                      className={inputClass}
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                        Imponibile (€)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={net}
-                        onChange={(event) => setNet(event.target.value)}
-                        required
-                        className={inputClass}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                        IVA (€)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={tax}
-                        onChange={(event) => setTax(event.target.value)}
-                        required
-                        className={inputClass}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                      Totale fattura (€)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={gross}
-                      onChange={(event) => setGross(event.target.value)}
-                      required
-                      className={inputClass}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-3 border-t border-slate-200 px-6 py-4">
-                  <button
-                    type="button"
-                    onClick={() => setManualOpen(false)}
-                    className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
-                  >
-                    Annulla
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="inline-flex items-center gap-2 rounded-lg bg-[#0037B0] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#002d91] disabled:opacity-50"
-                  >
-                    <Save className="h-4 w-4" />
-                    Salva fattura
-                  </button>
-                </div>
-              </form>
+                <X className="size-5" />
+              </button>
             </div>
-          </div>
-        )}
 
-        {editMovement && (
-          <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/40">
-            <button
-              type="button"
-              aria-label="Chiudi finestra"
-              onClick={() => setEditMovement(null)}
-              className="absolute inset-0 cursor-default"
-            />
+            <form onSubmit={saveMovement} className="space-y-4">
+              <label className="block space-y-1.5 text-sm">
+                <span className="font-medium">Data contabile</span>
 
-            <div className="relative flex h-full w-full max-w-xl flex-col bg-white shadow-2xl">
-              <div className="flex items-center justify-between border-b border-slate-200 px-6 py-5">
-                <div>
-                  <h2 className="text-lg font-bold text-[#121C2C]">
-                    Modifica movimento bancario
-                  </h2>
-                  <p className="mt-1 text-sm text-slate-500">
-                    Aggiorna i dati del movimento collegato.
-                  </p>
-                </div>
+                <input
+                  required
+                  type="date"
+                  value={editMovement.booking_date}
+                  onChange={(event) =>
+                    setEditMovement({
+                      ...editMovement,
+                      booking_date: event.target.value,
+                    })
+                  }
+                  className={inputClass}
+                />
+              </label>
+
+              <label className="block space-y-1.5 text-sm">
+                <span className="font-medium">Importo (€)</span>
+
+                <input
+                  required
+                  type="number"
+                  step="0.01"
+                  value={editMovement.amount}
+                  onChange={(event) =>
+                    setEditMovement({
+                      ...editMovement,
+                      amount: Number(event.target.value),
+                    })
+                  }
+                  className={inputClass}
+                />
+              </label>
+
+              <label className="block space-y-1.5 text-sm">
+                <span className="font-medium">Controparte</span>
+
+                <input
+                  value={editMovement.counterparty || ""}
+                  onChange={(event) =>
+                    setEditMovement({
+                      ...editMovement,
+                      counterparty: event.target.value,
+                    })
+                  }
+                  className={inputClass}
+                />
+              </label>
+
+              <label className="block space-y-1.5 text-sm">
+                <span className="font-medium">
+                  Causale / descrizione
+                </span>
+
+                <textarea
+                  required
+                  value={editMovement.description}
+                  onChange={(event) =>
+                    setEditMovement({
+                      ...editMovement,
+                      description: event.target.value,
+                    })
+                  }
+                  className="block min-h-28 w-full rounded-md border border-[#D0D5E2] bg-white p-3 text-sm outline-none focus:border-[#0037B0] focus:ring-2 focus:ring-[#0037B0]/10"
+                />
+              </label>
+
+              <p className="rounded-md bg-amber-50 p-3 text-xs text-amber-800">
+                La modifica aggiorna il movimento nell'archivio bancario,
+                non soltanto il collegamento alla fattura.
+              </p>
+
+              <div className="flex justify-end gap-2 border-t border-[#D0D5E2] pt-5">
                 <button
                   type="button"
                   onClick={() => setEditMovement(null)}
-                  className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100"
-                  aria-label="Chiudi"
+                  className="rounded-md border border-[#D0D5E2] px-4 py-2 text-sm font-medium hover:bg-[#F0F3FF]"
                 >
-                  <X className="h-5 w-5" />
+                  Annulla
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex items-center gap-2 rounded-md bg-[#0037B0] px-4 py-2 text-sm font-medium text-white hover:bg-[#002B8A] disabled:opacity-50"
+                >
+                  <Save className="size-4" />
+                  {busy ? "Salvataggio…" : "Salva modifiche"}
                 </button>
               </div>
-
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void saveMovement();
-                }}
-                className="flex min-h-0 flex-1 flex-col"
-              >
-                <div className="flex-1 space-y-5 overflow-y-auto p-6">
-                  <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                      Data movimento
-                    </label>
-                    <input
-                      type="date"
-                      value={editMovement.booking_date}
-                      onChange={(event) =>
-                        setEditMovement({
-                          ...editMovement,
-                          booking_date: event.target.value,
-                        })
-                      }
-                      required
-                      className={inputClass}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                      Importo (€)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={editMovement.amount}
-                      onChange={(event) =>
-                        setEditMovement({
-                          ...editMovement,
-                          amount: Number(event.target.value),
-                        })
-                      }
-                      required
-                      className={inputClass}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                      Controparte
-                    </label>
-                    <input
-                      value={editMovement.counterparty || ""}
-                      onChange={(event) =>
-                        setEditMovement({
-                          ...editMovement,
-                          counterparty: event.target.value,
-                        })
-                      }
-                      className={inputClass}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                      Descrizione
-                    </label>
-                    <textarea
-                      rows={4}
-                      value={editMovement.description}
-                      onChange={(event) =>
-                        setEditMovement({
-                          ...editMovement,
-                          description: event.target.value,
-                        })
-                      }
-                      className={inputClass}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-between gap-3 border-t border-slate-200 px-6 py-4">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void unlink(editMovement);
-                      setEditMovement(null);
-                    }}
-                    className="inline-flex items-center gap-2 rounded-lg border border-red-200 px-4 py-2.5 text-sm font-semibold text-red-600 transition hover:bg-red-50"
-                  >
-                    <Unlink className="h-4 w-4" />
-                    Scollega
-                  </button>
-
-                  <div className="flex gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setEditMovement(null)}
-                      className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
-                    >
-                      Annulla
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={busy}
-                      className="inline-flex items-center gap-2 rounded-lg bg-[#0037B0] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#002d91] disabled:opacity-50"
-                    >
-                      <Save className="h-4 w-4" />
-                      Salva modifiche
-                    </button>
-                  </div>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
+            </form>
+          </aside>
+        </div>
+      )}
+    </main>
   );
 }
