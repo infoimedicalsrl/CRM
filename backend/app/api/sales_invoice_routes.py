@@ -183,16 +183,10 @@ def list_sales_invoices(
     invoice_ids = [invoice.id for invoice in rows]
 
     # Carica tutti i movimenti bancari in un'unica interrogazione.
-    movements = db.scalars(
+       movements = db.scalars(
         select(BankMovement)
         .where(BankMovement.linked_sales_invoice_id.in_(invoice_ids))
-        ddt_rows = db.scalars(
-    select(DeliveryNote)
-    .options(joinedload(DeliveryNote.order))
-    .where(DeliveryNote.customer_id == customer.id)
-    .order_by(DeliveryNote.ddt_date.desc())
-    .limit(100)
-).all()
+        .order_by(BankMovement.booking_date.desc())
     ).all()
 
     movements_by_invoice = {}
@@ -257,7 +251,13 @@ def get_sales_invoice(invoice_id: int, db: Session = Depends(get_db)):
     return result
 
 
-@router.patch("/{invoice_id}")
+        ddt_rows = db.scalars(
+            select(DeliveryNote)
+            .options(joinedload(DeliveryNote.order))
+            .where(DeliveryNote.customer_id == customer.id)
+            .order_by(DeliveryNote.ddt_date.desc())
+            .limit(100)
+        ).all()
 def update_sales_invoice(invoice_id: int, payload: SalesInvoiceUpdate, db: Session = Depends(get_db)):
     invoice = db.get(SalesInvoice, invoice_id)
     if not invoice:
