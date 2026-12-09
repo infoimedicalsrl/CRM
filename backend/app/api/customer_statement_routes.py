@@ -302,19 +302,20 @@ def rematch_existing_statements(db: Session = Depends(get_db)):
             unmatched += 1
         elif invoice:
             row.match_status = "DA_VERIFICARE"
-            row.match_note = "Numero documento trovato, ma stato o importo pagato non confermano un incasso completo."
-            unmatched += 1
-        else:
-            row.match_status = "NON_ABBINATA"
-            row.match_note = "Nessuna fattura con numero corrispondente e data nello stesso anno della riga dell'estratto conto."
-            unmatched += 1
-        rows_by_import = {}
+                rows_by_import = {}
 
     for row in rows:
         counts = rows_by_import.setdefault(row.import_id, [0, 0])
 
         if row.match_status == "ABBINATA_INCASSATA":
             counts[0] += 1
+        else:
+            counts[1] += 1
+
+    for imp in imports:
+        matched_count, unmatched_count = rows_by_import.get(imp.id, (0, 0))
+        imp.rows_matched = matched_count
+        imp.rows_unmatched = unmatched_count
         else:
             counts[1] += 1
 
