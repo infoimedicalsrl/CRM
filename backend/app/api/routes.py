@@ -478,16 +478,26 @@ def order_detail(order_id: int, db: Session = Depends(get_db)):
 @router.patch("/orders/{order_id}")
 def update_order(order_id: int, payload: OrderUpdate, db: Session = Depends(get_db)):
     order = db.get(Order, order_id)
+
     if not order:
         raise HTTPException(404, "Ordine non trovato")
 
     if payload.order_number is not None:
         number = payload.order_number.strip()
+
         duplicate = db.scalar(
-            select(Order).where(Order.order_number == number, Order.id != order_id)
+            select(Order).where(
+                Order.order_number == number,
+                Order.id != order_id,
+            )
         )
+
         if duplicate:
-            raise HTTPException(409, f"Esiste già un ordine con numero {number}")
+            raise HTTPException(
+                409,
+                f"Esiste già un ordine con numero {number}",
+            )
+
         order.order_number = number
 
     if payload.order_date is not None:
@@ -495,69 +505,146 @@ def update_order(order_id: int, payload: OrderUpdate, db: Session = Depends(get_
 
     if payload.customer_id is not None:
         customer = db.get(Customer, payload.customer_id)
+
         if not customer:
             raise HTTPException(422, "Cliente non valido")
+
         order.customer_id = customer.id
 
     if payload.lines is not None:
         existing_lines = {
             line.id: line
-            for line in db.scalars(select(OrderLine).where(OrderLine.order_id == order_id)).all()
+            for line in db.scalars(
+                select(OrderLine)
+                .options(joinedload(OrderLine.product))
+                .where(OrderLine.order_id == order_id)
+            ).all()
         }
+
+        first_change_by_code = {}
+
+        for change in payload.lines:
+            if change.supplier_product_code is not None:
+                display_code = change.supplier_product_code.strip()
+
+                if not display_code:
+                    raise HTTPException(
+                        422,
+                        "Il codice fornitore non può essere vuoto",
+                    )
+
+                normalized = normalize_product_code(display_code)
+                first_change_by_code.setdefault(normalized, change)
+
+        normalized_codes = set(first_change_by_code)
+
+        products = (
+            db.scalars(
+                select(Product)
+                .where(_normalized_product_expr().in_(normalized_codes))
+                .order_by(Product.id)
+            ).all()
+            if normalized_codes
+            else []
+        )
+
+        product_by_code = {}
+
+        for product in products:
+            product_by_code.setdefault(
+                normalize_product_code(product.supplier_product_code),
+                product,
+            )
+
+        new_products = {}
+
+        for normalized, change in first_change_by_code.items():
+            if normalized not in product_by_code:
+                product = Product(
+                    supplier_product_code=change.supplier_product_code.strip(),
+                    description=change.description,
+                )
+                db.add(product)
+                new_products[normalized] = product
+
+        if new_products:
+            db.flush()
+            product_by_code.update(new_products)
+
         for change in payload.lines:
             line = existing_lines.get(change.id)
+
             if line is None:
-                raise HTTPException(422, f"Riga ordine {change.id} non valida")
+                raise HTTPException(
+                    422,
+                    f"Riga ordine {change.id} non valida",
+                )
 
             if change.line_number is not None:
                 line.line_number = change.line_number.strip()
+
             if change.description is not None:
                 line.description_snapshot = change.description.strip() or None
+
             if change.quantity is not None:
                 line.quantity = change.quantity
+
             if change.unit_code is not None:
                 line.unit_code = normalize_unit_code(change.unit_code)
+
             if change.unit_price is not None:
                 line.unit_price = change.unit_price
+
             if change.vat_category is not None:
                 line.vat_category = change.vat_category.strip() or None
+
             if change.vat_rate is not None:
                 line.vat_rate = change.vat_rate
 
             if change.supplier_product_code is not None:
-                display_code = change.supplier_product_code.strip()
-                if not display_code:
-                    raise HTTPException(422, "Il codice fornitore non può essere vuoto")
-                target = db.scalar(select(Product).where(_product_code_filter(display_code)))
-                if target is None:
-                    target = Product(
-                        supplier_product_code=display_code,
-                        description=line.description_snapshot,
-                    )
-                    db.add(target)
-                    db.flush()
+                normalized = normalize_product_code(
+                    change.supplier_product_code.strip()
+                )
+                target = product_by_code[normalized]
+
                 line.product_id = target.id
+
                 if line.description_snapshot:
                     target.description = line.description_snapshot
-            elif line.product_id and line.description_snapshot:
-                product = db.get(Product, line.product_id)
-                if product:
-                    product.description = line.description_snapshot
 
-            # Manual edits use quantity × unit price as the line's commercial value.
-            line.line_net = (line.quantity * line.unit_price).quantize(Decimal("0.01"))
-            line.line_vat = (line.line_net * line.vat_rate / Decimal("100")).quantize(Decimal("0.01"))
+            elif line.product and line.description_snapshot:
+                line.product.description = line.description_snapshot
+
+            line.line_net = (
+                line.quantity * line.unit_price
+            ).quantize(Decimal("0.01"))
+
+            line.line_vat = (
+                line.line_net * line.vat_rate / Decimal("100")
+            ).quantize(Decimal("0.01"))
+
             line.line_gross = line.line_net + line.line_vat
 
-        db.flush()
-        all_lines = db.scalars(select(OrderLine).where(OrderLine.order_id == order_id)).all()
-        order.total_net = sum((line.line_net for line in all_lines), Decimal("0"))
-        order.total_vat = sum((line.line_vat for line in all_lines), Decimal("0"))
-        order.total_gross = sum((line.line_gross for line in all_lines), Decimal("0"))
+        all_lines = list(existing_lines.values())
+
+        order.total_net = sum(
+            (line.line_net for line in all_lines),
+            Decimal("0"),
+        )
+        order.total_vat = sum(
+            (line.line_vat for line in all_lines),
+            Decimal("0"),
+        )
+        order.total_gross = sum(
+            (line.line_gross for line in all_lines),
+            Decimal("0"),
+        )
 
     db.commit()
+
     refresh_order_delivery(db, order_id)
     db.commit()
+
     return order_detail(order_id, db)
 
 
@@ -592,23 +679,50 @@ def update_order_delivery_line(
 @router.delete("/orders/{order_id}")
 def delete_order(order_id: int, db: Session = Depends(get_db)):
     order = db.get(Order, order_id)
+
     if not order:
         raise HTTPException(404, "Ordine non trovato")
 
-    product_ids = [line.product_id for line in order.lines]
+    product_ids = {
+        line.product_id
+        for line in order.lines
+        if line.product_id is not None
+    }
+
     db.delete(order)
     db.flush()
 
-    # Products exist only as a catalog derived from imported orders. Remove
-    # entries that became orphaned after deleting the order.
-    for product_id in set(product_ids):
-        still_used = db.scalar(select(OrderLine.id).where(OrderLine.product_id == product_id).limit(1))
-        if still_used is None:
-            product = db.get(Product, product_id)
-            if product:
-                db.delete(product)
+    if product_ids:
+        # Non eliminare prodotti ancora utilizzati da altri ordini o DDT.
+        used_product_ids = set(
+            db.execute(
+                select(OrderLine.product_id)
+                .where(OrderLine.product_id.in_(product_ids))
+                .union(
+                    select(DeliveryNoteLine.product_id).where(
+                        DeliveryNoteLine.product_id.in_(product_ids)
+                    )
+                )
+            ).scalars().all()
+        )
+
+        orphaned_ids = product_ids - used_product_ids
+
+        if orphaned_ids:
+            db.execute(
+                ProductCodeVariant.__table__.delete().where(
+                    ProductCodeVariant.product_id.in_(orphaned_ids)
+                )
+            )
+
+            db.execute(
+                Product.__table__.delete().where(
+                    Product.id.in_(orphaned_ids)
+                )
+            )
 
     db.commit()
+
     return {"status": "deleted", "id": order_id}
 
 
@@ -1498,83 +1612,226 @@ def ddt_manual_order_search(
 
 @router.get("/ddts/{ddt_id}/suggestions")
 def ddt_order_suggestions(ddt_id: int, db: Session = Depends(get_db)):
-    d = db.get(DeliveryNote, ddt_id)
+    d = db.scalars(
+        select(DeliveryNote)
+        .options(
+            joinedload(DeliveryNote.customer),
+            joinedload(DeliveryNote.lines),
+        )
+        .where(DeliveryNote.id == ddt_id)
+    ).unique().first()
+
     if not d:
         raise HTTPException(404, "DDT non trovato")
+
     if d.order_id:
         return []
 
-    d_customer = db.get(Customer, d.customer_id) if d.customer_id else None
-    d_customer_name = normalize_customer_name(d_customer.name) if d_customer else ""
-    d_customer_vat = (d_customer.vat_number or "").strip().upper() if d_customer else ""
-    d_codes = {normalize_product_code(x.supplier_product_code) for x in d.lines}
+    d_customer = d.customer
+    d_customer_name = (
+        normalize_customer_name(d_customer.name)
+        if d_customer else ""
+    )
+    d_customer_vat = (
+        (d_customer.vat_number or "").strip().upper()
+        if d_customer else ""
+    )
+
+    d_codes = {
+        normalize_product_code(line.supplier_product_code)
+        for line in d.lines
+    }
+
+    orders = db.scalars(
+        select(Order)
+        .options(
+            joinedload(Order.customer),
+            joinedload(Order.lines).joinedload(OrderLine.product),
+        )
+        .order_by(Order.order_date.desc())
+    ).unique().all()
+
     candidates = []
 
-    for order in db.scalars(select(Order).order_by(Order.order_date.desc())).all():
-        customer = db.get(Customer, order.customer_id)
-        customer_name = normalize_customer_name(customer.name) if customer else ""
-        customer_vat = (customer.vat_number or "").strip().upper() if customer else ""
-        same_customer = bool(d.customer_id and order.customer_id == d.customer_id) or bool(
-            d_customer_name and customer_name and d_customer_name.casefold() == customer_name.casefold()
-        ) or bool(d_customer_vat and customer_vat and d_customer_vat == customer_vat)
+    for order in orders:
+        customer = order.customer
 
-        order_codes = {normalize_product_code(x.product.supplier_product_code) for x in order.lines if x.product}
+        customer_name = (
+            normalize_customer_name(customer.name)
+            if customer else ""
+        )
+        customer_vat = (
+            (customer.vat_number or "").strip().upper()
+            if customer else ""
+        )
+
+        same_customer = (
+            bool(d.customer_id and order.customer_id == d.customer_id)
+            or bool(
+                d_customer_name
+                and customer_name
+                and d_customer_name.casefold() == customer_name.casefold()
+            )
+            or bool(
+                d_customer_vat
+                and customer_vat
+                and d_customer_vat == customer_vat
+            )
+        )
+
+        order_codes = {
+            normalize_product_code(line.product.supplier_product_code)
+            for line in order.lines
+            if line.product
+        }
+
         overlap = len(d_codes & order_codes)
         days = abs((d.ddt_date - order.order_date).days)
-        reference_match = order_references_match(d.order_reference, order.order_number)
-        score = (100 * int(same_customer)) + overlap * 30 + max(0, 30 - min(days, 30)) + (200 if reference_match else 0)
+        reference_match = order_references_match(
+            d.order_reference,
+            order.order_number,
+        )
+
+        score = (
+            100 * int(same_customer)
+            + overlap * 30
+            + max(0, 30 - min(days, 30))
+            + (200 if reference_match else 0)
+        )
+
         if overlap == 0 and not reference_match:
             score = max(0, score - 20)
-        candidates.append((score, order, overlap, same_customer, reference_match))
 
-    candidates.sort(key=lambda x: (x[0], x[1].order_date), reverse=True)
-    return [{
-        "id":o.id,
-        "order_number":o.order_number,
-        "order_date":o.order_date,
-        "customer_id":o.customer_id,
-        "match_products":overlap,
-        "reference_match":reference_match,
-        "same_customer":same_customer,
-        "score":score,
-    } for score,o,overlap,same_customer,reference_match in candidates[:5]]
+        candidates.append(
+            (score, order, overlap, same_customer, reference_match)
+        )
+
+    candidates.sort(
+        key=lambda x: (x[0], x[1].order_date),
+        reverse=True,
+    )
+
+    return [
+        {
+            "id": order.id,
+            "order_number": order.order_number,
+            "order_date": order.order_date,
+            "customer_id": order.customer_id,
+            "match_products": overlap,
+            "reference_match": reference_match,
+            "same_customer": same_customer,
+            "score": score,
+        }
+        for score, order, overlap, same_customer, reference_match
+        in candidates[:5]
+    ]
 
 
 @router.patch("/ddts/{ddt_id}")
 def update_ddt(ddt_id: int, payload: DDTUpdate, db: Session = Depends(get_db)):
-    d = db.get(DeliveryNote, ddt_id)
-    if not d: raise HTTPException(404, "DDT non trovato")
-    if payload.ddt_number is not None: d.ddt_number = payload.ddt_number.strip()
-    if payload.ddt_date is not None: d.ddt_date = payload.ddt_date
+    d = db.scalars(
+        select(DeliveryNote)
+        .options(joinedload(DeliveryNote.lines))
+        .where(DeliveryNote.id == ddt_id)
+    ).unique().first()
+
+    if not d:
+        raise HTTPException(404, "DDT non trovato")
+
+    if payload.ddt_number is not None:
+        d.ddt_number = payload.ddt_number.strip()
+
+    if payload.ddt_date is not None:
+        d.ddt_date = payload.ddt_date
+
     if payload.customer_id is not None:
-        c=db.get(Customer,payload.customer_id)
-        if not c: raise HTTPException(422,"Cliente non valido")
-        d.customer_id=c.id
+        customer = db.get(Customer, payload.customer_id)
+        if not customer:
+            raise HTTPException(422, "Cliente non valido")
+        d.customer_id = customer.id
+
     if payload.order_id is not None:
-        order=db.get(Order,payload.order_id)
-        if not order: raise HTTPException(422,"Ordine non valido")
-        d.order_id=order.id
+        order = db.get(Order, payload.order_id)
+        if not order:
+            raise HTTPException(422, "Ordine non valido")
+        d.order_id = order.id
+
     if payload.lines is not None:
-        existing={x.id:x for x in d.lines}
+        existing = {line.id: line for line in d.lines}
+
+        product_codes = {
+            normalize_product_code(change.supplier_product_code.strip())
+            for change in payload.lines
+            if change.supplier_product_code is not None
+        }
+
+        products = (
+            db.scalars(
+                select(Product).where(
+                    _normalized_product_expr().in_(product_codes)
+                ).order_by(Product.id)
+            ).all()
+            if product_codes
+            else []
+        )
+
+        product_by_code = {}
+        for product in products:
+            product_by_code.setdefault(
+                normalize_product_code(product.supplier_product_code),
+                product,
+            )
+
         for change in payload.lines:
-            line=existing.get(change.id)
-            if not line: raise HTTPException(422,f"Riga DDT {change.id} non valida")
+            line = existing.get(change.id)
+
+            if not line:
+                raise HTTPException(
+                    422,
+                    f"Riga DDT {change.id} non valida",
+                )
+
             if change.supplier_product_code is not None:
-                line.supplier_product_code=change.supplier_product_code.strip()
-                product=db.scalar(select(Product).where(_product_code_filter(line.supplier_product_code)))
-                line.product_id=product.id if product else None
-            if change.description is not None: line.description=change.description.strip() or None
-            if change.quantity is not None: line.quantity=change.quantity
-            if change.unit_code is not None: line.unit_code=normalize_unit_code(change.unit_code)
-            if change.lot_number is not None: line.lot_number=change.lot_number.strip() or None
-            if change.expiry_date is not None: line.expiry_date=change.expiry_date
-            if change.is_gift is not None: line.is_gift=change.is_gift
-            if line.is_gift: line.order_line_id=None; line.is_unordered=False
+                line.supplier_product_code = (
+                    change.supplier_product_code.strip()
+                )
+
+                product = product_by_code.get(
+                    normalize_product_code(line.supplier_product_code)
+                )
+                line.product_id = product.id if product else None
+
+            if change.description is not None:
+                line.description = change.description.strip() or None
+
+            if change.quantity is not None:
+                line.quantity = change.quantity
+
+            if change.unit_code is not None:
+                line.unit_code = normalize_unit_code(change.unit_code)
+
+            if change.lot_number is not None:
+                line.lot_number = change.lot_number.strip() or None
+
+            if change.expiry_date is not None:
+                line.expiry_date = change.expiry_date
+
+            if change.is_gift is not None:
+                line.is_gift = change.is_gift
+
+            if line.is_gift:
+                line.order_line_id = None
+                line.is_unordered = False
+
     db.flush()
-    if d.order_id: refresh_order_delivery(db,d.order_id)
-    refresh_ddt_status(db,d)
+
+    if d.order_id:
+        refresh_order_delivery(db, d.order_id)
+
+    refresh_ddt_status(db, d)
     db.commit()
-    return ddt_detail(ddt_id,db)
+
+    return ddt_detail(ddt_id, db)
 
 
 @router.patch("/ddts/{ddt_id}/link")
@@ -1788,11 +2045,66 @@ def upload_multiple_imports(files: list[UploadFile] = File(...), db: Session = D
 
 
 @router.get("/exports/ddts")
-def export_ddts(format: str = Query("xlsx", pattern="^(csv|xlsx)$"), db: Session = Depends(get_db)):
-    rows=db.execute(select(DeliveryNote,Customer,Order).outerjoin(Customer,DeliveryNote.customer_id==Customer.id).outerjoin(Order,DeliveryNote.order_id==Order.id).order_by(DeliveryNote.ddt_date.desc())).all()
-    return export_response("ddt", ["Numero DDT","Data","Cliente","Ordine","Riferimento ordine","Stato","Righe"], [
-        [d.ddt_number,d.ddt_date,c.name if c else "",o.order_number if o else "",d.order_reference or "",d.status,len(d.lines)] for d,c,o in rows
-    ], format)
+def export_ddts(
+    format: str = Query("xlsx", pattern="^(csv|xlsx)$"),
+    db: Session = Depends(get_db),
+):
+    line_counts = (
+        select(
+            DeliveryNoteLine.ddt_id.label("ddt_id"),
+            func.count(DeliveryNoteLine.id).label("line_count"),
+        )
+        .group_by(DeliveryNoteLine.ddt_id)
+        .subquery()
+    )
+
+    rows = db.execute(
+        select(
+            DeliveryNote,
+            Customer,
+            Order,
+            func.coalesce(line_counts.c.line_count, 0).label("line_count"),
+        )
+        .outerjoin(
+            Customer,
+            DeliveryNote.customer_id == Customer.id,
+        )
+        .outerjoin(
+            Order,
+            DeliveryNote.order_id == Order.id,
+        )
+        .outerjoin(
+            line_counts,
+            line_counts.c.ddt_id == DeliveryNote.id,
+        )
+        .order_by(DeliveryNote.ddt_date.desc())
+    ).all()
+
+    return export_response(
+        "ddt",
+        [
+            "Numero DDT",
+            "Data",
+            "Cliente",
+            "Ordine",
+            "Riferimento ordine",
+            "Stato",
+            "Righe",
+        ],
+        [
+            [
+                d.ddt_number,
+                d.ddt_date,
+                c.name if c else "",
+                o.order_number if o else "",
+                d.order_reference or "",
+                d.status,
+                line_count,
+            ]
+            for d, c, o, line_count in rows
+        ],
+        format,
+    )
 
 
 @router.get("/exports/orders")
@@ -1905,35 +2217,126 @@ def restore_order_preview(order_id: int, db: Session = Depends(get_db)):
 @router.post("/orders/{order_id}/restore")
 def restore_order(order_id: int, db: Session = Depends(get_db)):
     order = db.get(Order, order_id)
-    if not order: raise HTTPException(404, "Ordine non trovato")
+    if not order:
+        raise HTTPException(404, "Ordine non trovato")
+
     with tempfile.TemporaryDirectory() as tmp:
         path = _original_xml_path(order, tmp)
-        if not path: raise HTTPException(404, "XML originale non disponibile nell'archivio documenti")
+        if not path:
+            raise HTTPException(
+                404,
+                "XML originale non disponibile nell'archivio documenti",
+            )
         parsed = parse_peppol_order(path)
+
     vat_key = normalize_vat_number(parsed.customer.vat_number)
-    customer = None
-    if vat_key:
-        customer = next((candidate for candidate in db.scalars(select(Customer)).all() if normalize_vat_number(candidate.vat_number) == vat_key), None)
+    customers = db.scalars(select(Customer)).all()
+
+    customer = next(
+        (
+            candidate
+            for candidate in customers
+            if vat_key
+            and normalize_vat_number(candidate.vat_number) == vat_key
+        ),
+        None,
+    )
+
     if customer is None:
-        customer = Customer(name=normalize_customer_name(parsed.customer.name), vat_number=parsed.customer.vat_number.strip().upper(), peppol_endpoint=parsed.customer.peppol_endpoint)
-        db.add(customer); db.flush()
-    order.order_number = parsed.order_number; order.order_date = parsed.order_date; order.customer_id = customer.id; order.currency = parsed.currency
-    order.total_net = parsed.total_net; order.total_vat = parsed.total_vat; order.total_gross = parsed.total_gross
-    for line in list(order.lines): db.delete(line)
+        customer = Customer(
+            name=normalize_customer_name(parsed.customer.name),
+            vat_number=parsed.customer.vat_number.strip().upper(),
+            peppol_endpoint=parsed.customer.peppol_endpoint,
+        )
+        db.add(customer)
+        db.flush()
+
+    order.order_number = parsed.order_number
+    order.order_date = parsed.order_date
+    order.customer_id = customer.id
+    order.currency = parsed.currency
+    order.total_net = parsed.total_net
+    order.total_vat = parsed.total_vat
+    order.total_gross = parsed.total_gross
+
+    for line in list(order.lines):
+        db.delete(line)
+
     db.flush()
+
+    normalized_codes = {
+        normalize_product_code(line.supplier_product_code)
+        for line in parsed.lines
+    }
+
+    products = (
+        db.scalars(
+            select(Product)
+            .where(_normalized_product_expr().in_(normalized_codes))
+            .order_by(Product.id)
+        ).all()
+        if normalized_codes
+        else []
+    )
+
+    product_by_code = {}
+    for product in products:
+        product_by_code.setdefault(
+            normalize_product_code(product.supplier_product_code),
+            product,
+        )
+
+    # Crea in blocco i prodotti mancanti.
+    for parsed_line in parsed.lines:
+        normalized = normalize_product_code(
+            parsed_line.supplier_product_code
+        )
+
+        if normalized not in product_by_code:
+            product = Product(
+                supplier_product_code=parsed_line.supplier_product_code,
+                description=parsed_line.description,
+            )
+            db.add(product)
+            product_by_code[normalized] = product
+
+    db.flush()
+
+    new_order_lines = []
+
     for line in parsed.lines:
         normalized = normalize_product_code(line.supplier_product_code)
-        product = db.scalar(select(Product).where(_normalized_product_expr() == normalized))
-        if product is None:
-            product = Product(supplier_product_code=line.supplier_product_code, description=line.description); db.add(product); db.flush()
+        product = product_by_code[normalized]
         product.description = line.description
-        db.add(OrderLine(order_id=order.id, product_id=product.id, line_number=line.line_number, description_snapshot=line.description,
-                         quantity=line.quantity, unit_code=normalize_unit_code(line.unit_code), unit_price=line.unit_price,
-                         line_net=line.line_net, vat_category=line.vat_category, vat_rate=line.vat_rate, line_vat=line.line_vat, line_gross=line.line_gross))
+
+        new_order_lines.append(
+            OrderLine(
+                order_id=order.id,
+                product_id=product.id,
+                line_number=line.line_number,
+                description_snapshot=line.description,
+                quantity=line.quantity,
+                unit_code=normalize_unit_code(line.unit_code),
+                unit_price=line.unit_price,
+                line_net=line.line_net,
+                vat_category=line.vat_category,
+                vat_rate=line.vat_rate,
+                line_vat=line.line_vat,
+                line_gross=line.line_gross,
+            )
+        )
+
+    db.add_all(new_order_lines)
     db.commit()
+
     refresh_order_delivery(db, order.id)
     db.commit()
-    return {"status":"RESTORED", "order_id": order.id, "order_number": order.order_number}
+
+    return {
+        "status": "RESTORED",
+        "order_id": order.id,
+        "order_number": order.order_number,
+    }
 
 
 @router.get("/search")
@@ -1948,9 +2351,24 @@ def global_search(q: str = Query(..., min_length=2), limit: int = Query(8, ge=1,
 
 
 def _period_metrics(db: Session, start: date, end: date):
-    orders = db.scalars(select(Order).where(Order.order_date >= start, Order.order_date <= end)).all()
-    return {"net": float(sum((o.total_net for o in orders), Decimal("0"))), "gross": float(sum((o.total_gross for o in orders), Decimal("0"))),
-            "orders": len(orders), "customers": len({o.customer_id for o in orders})}
+    row = db.execute(
+        select(
+            func.coalesce(func.sum(Order.total_net), 0).label("net"),
+            func.coalesce(func.sum(Order.total_gross), 0).label("gross"),
+            func.count(Order.id).label("orders"),
+            func.count(func.distinct(Order.customer_id)).label("customers"),
+        ).where(
+            Order.order_date >= start,
+            Order.order_date <= end,
+        )
+    ).one()
+
+    return {
+        "net": float(row.net),
+        "gross": float(row.gross),
+        "orders": row.orders,
+        "customers": row.customers,
+    }
 
 
 def _pct_change(current: float, previous: float):
