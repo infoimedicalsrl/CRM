@@ -164,7 +164,6 @@ def list_orders(
                 func.sum(DeliveryNoteLine.quantity), 0
             ).label("ddt_delivered"),
         )
-        .where(DeliveryNoteLine.is_gift.is_(False))
         .group_by(DeliveryNoteLine.order_line_id)
         .subquery()
     )
