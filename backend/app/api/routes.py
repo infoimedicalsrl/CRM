@@ -1227,6 +1227,7 @@ def zero_value(
 
 
 
+
 @router.get("/ddts")
 def list_ddts(
     search: Optional[str] = None,
@@ -1236,24 +1237,74 @@ def list_ddts(
     status: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
-    stmt = select(DeliveryNote, Customer, Order).outerjoin(Customer, DeliveryNote.customer_id == Customer.id).outerjoin(Order, DeliveryNote.order_id == Order.id)
+    stmt = (
+        select(DeliveryNote, Customer, Order)
+        .options(joinedload(DeliveryNote.lines))
+        .outerjoin(Customer, DeliveryNote.customer_id == Customer.id)
+        .outerjoin(Order, DeliveryNote.order_id == Order.id)
+    )
+
     filters = []
-    if customer_id: filters.append(DeliveryNote.customer_id == customer_id)
-    if date_from: filters.append(DeliveryNote.ddt_date >= date_from)
-    if date_to: filters.append(DeliveryNote.ddt_date <= date_to)
-    if status: filters.append(DeliveryNote.status == status)
+
+    if customer_id:
+        filters.append(DeliveryNote.customer_id == customer_id)
+    if date_from:
+        filters.append(DeliveryNote.ddt_date >= date_from)
+    if date_to:
+        filters.append(DeliveryNote.ddt_date <= date_to)
+    if status:
+        filters.append(DeliveryNote.status == status)
+
     if search:
         term = f"%{search.strip()}%"
-        filters.append(or_(DeliveryNote.ddt_number.ilike(term), DeliveryNote.order_reference.ilike(term), Customer.name.ilike(term), Order.order_number.ilike(term)))
-    if filters: stmt = stmt.where(and_(*filters))
-    rows = db.execute(stmt.order_by(DeliveryNote.ddt_date.desc(), DeliveryNote.id.desc())).all()
-    result=[]
-    for d,c,o in rows:
-        qty=sum((x.quantity for x in d.lines), Decimal("0"))
-        result.append({"id":d.id,"ddt_number":d.ddt_number,"ddt_date":d.ddt_date,"customer_id":c.id if c else None,"customer_name":c.name if c else None,
-                       "order_id":o.id if o else None,"order_number":o.order_number if o else None,"order_reference":d.order_reference,
-                       "status":d.status,"source_filename":d.source_filename,"line_count":len(d.lines),"quantity":qty})
+        filters.append(
+            or_(
+                DeliveryNote.ddt_number.ilike(term),
+                DeliveryNote.order_reference.ilike(term),
+                Customer.name.ilike(term),
+                Order.order_number.ilike(term),
+            )
+        )
+
+    if filters:
+        stmt = stmt.where(and_(*filters))
+
+    rows = (
+        db.execute(
+            stmt.order_by(
+                DeliveryNote.ddt_date.desc(),
+                DeliveryNote.id.desc()
+            )
+        )
+        .unique()
+        .all()
+    )
+
+    result = []
+
+    for d, c, o in rows:
+        qty = sum(
+            (x.quantity for x in d.lines),
+            Decimal("0")
+        )
+
+        result.append({
+            "id": d.id,
+            "ddt_number": d.ddt_number,
+            "ddt_date": d.ddt_date,
+            "customer_id": c.id if c else None,
+            "customer_name": c.name if c else None,
+            "order_id": o.id if o else None,
+            "order_number": o.order_number if o else None,
+            "order_reference": d.order_reference,
+            "status": d.status,
+            "source_filename": d.source_filename,
+            "line_count": len(d.lines),
+            "quantity": qty,
+        })
+
     return result
+
 
 
 @router.get("/ddts/{ddt_id}/pdf")
