@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.database.database import SessionLocal, month_expr
 from app.database.models import Customer, ImportJob, Order, OrderLine, Product, ProductCodeVariant, DeliveryNote, DeliveryNoteLine, SalesInvoice, BankMovement
@@ -274,62 +274,156 @@ def list_orders(
 
 
 
+
 def _delivery_summary_for_order(db: Session, order_id: int):
     order = db.get(Order, order_id)
     if not order:
-        return {"status": "NON_CONSEGNATO", "ordered_quantity": 0, "delivered_quantity": 0, "residual_quantity": 0, "lines": [], "ddts": []}
-    lines = db.scalars(select(OrderLine).where(OrderLine.order_id == order_id).order_by(OrderLine.id)).all()
+        return {
+            "status": "NON_CONSEGNATO",
+            "ordered_quantity": 0,
+            "delivered_quantity": 0,
+            "residual_quantity": 0,
+            "lines": [],
+            "ddts": [],
+        }
+
+    # Carica tutte le righe dell'ordine insieme ai prodotti collegati.
+    lines = db.scalars(
+        select(OrderLine)
+        .options(joinedload(OrderLine.product))
+        .where(OrderLine.order_id == order_id)
+        .order_by(OrderLine.id)
+    ).all()
+
+    # Calcola in un'unica query le quantità consegnate per riga ordine.
+    delivered_rows = db.execute(
+        select(
+            DeliveryNoteLine.order_line_id,
+            func.coalesce(func.sum(DeliveryNoteLine.quantity), 0),
+        )
+        .where(
+            DeliveryNoteLine.order_line_id.in_(
+                [line.id for line in lines]
+            ),
+            DeliveryNoteLine.is_gift.is_(False),
+        )
+        .group_by(DeliveryNoteLine.order_line_id)
+    ).all() if lines else []
+
+    delivered_by_line = {
+        line_id: Decimal(quantity or 0)
+        for line_id, quantity in delivered_rows
+    }
+
+    # Carica i DDT e le relative righe con un caricamento anticipato.
+    ddts = db.scalars(
+        select(DeliveryNote)
+        .options(joinedload(DeliveryNote.lines))
+        .where(DeliveryNote.order_id == order_id)
+        .order_by(DeliveryNote.ddt_date, DeliveryNote.id)
+    ).unique().all()
+
     result_lines = []
     total_ordered = Decimal("0")
     total_delivered = Decimal("0")
-    ddts = db.scalars(select(DeliveryNote).where(DeliveryNote.order_id == order_id).order_by(DeliveryNote.ddt_date, DeliveryNote.id)).all()
+
     for ol in lines:
-        ddt_delivered = db.scalar(
-            select(func.coalesce(func.sum(DeliveryNoteLine.quantity), 0))
-            .where(
-                DeliveryNoteLine.order_line_id == ol.id,
-                DeliveryNoteLine.is_gift.is_(False),
-            )
-        ) or Decimal("0")
+        ddt_delivered = delivered_by_line.get(
+            ol.id, Decimal("0")
+        )
+
         ordered = Decimal(ol.quantity)
-        # A manual value is an explicit override. If it is not set, the
-        # delivered quantity is derived exclusively from the real DDT links.
+
+        # Il valore manuale prevale sui DDT quando è impostato.
         delivered = (
             Decimal(ol.manual_delivered_quantity)
             if ol.manual_delivered_quantity is not None
-            else Decimal(ddt_delivered)
+            else ddt_delivered
         )
+
         residual = max(Decimal("0"), ordered - delivered)
         over = max(Decimal("0"), delivered - ordered)
+
         total_ordered += ordered
         total_delivered += delivered
+
         result_lines.append({
             "order_line_id": ol.id,
             "product_id": ol.product_id,
-            "supplier_product_code": ol.product.supplier_product_code if ol.product else "",
+            "supplier_product_code": (
+                ol.product.supplier_product_code
+                if ol.product else ""
+            ),
             "description": ol.description_snapshot,
             "unit_code": ol.unit_code,
             "ordered_quantity": ordered,
             "delivered_quantity": delivered,
             "ddt_delivered_quantity": Decimal(ddt_delivered),
-            "manual_delivered_quantity": Decimal(ol.manual_delivered_quantity) if ol.manual_delivered_quantity is not None else None,
+            "manual_delivered_quantity": (
+                Decimal(ol.manual_delivered_quantity)
+                if ol.manual_delivered_quantity is not None
+                else None
+            ),
             "residual_quantity": residual,
             "over_quantity": over,
-            "status": "SOVRACONSEGNATO" if over > 0 else ("COMPLETAMENTE_CONSEGNATO" if delivered >= ordered else ("PARZIALMENTE_CONSEGNATO" if delivered > 0 else "NON_CONSEGNATO")),
+            "status": (
+                "SOVRACONSEGNATO" if over > 0
+                else (
+                    "COMPLETAMENTE_CONSEGNATO"
+                    if delivered >= ordered
+                    else (
+                        "PARZIALMENTE_CONSEGNATO"
+                        if delivered > 0
+                        else "NON_CONSEGNATO"
+                    )
+                )
+            ),
         })
+
     if any(x["over_quantity"] > 0 for x in result_lines):
         status = "SOVRACONSEGNATO"
     elif total_delivered >= total_ordered and total_ordered > 0:
         status = "COMPLETAMENTE_CONSEGNATO"
     elif total_delivered > 0:
+        status = "PARZIALE"
         status = "PARZIALMENTE_CONSEGNATO"
     else:
         status = "NON_CONSEGNATO"
+
     ddt_items = []
+
     for ddt in ddts:
-        delivered = sum((x.quantity for x in ddt.lines if not x.is_gift and x.order_line_id is not None), Decimal("0"))
-        ddt_items.append({"id": ddt.id, "number": ddt.ddt_number, "date": ddt.ddt_date, "quantity": delivered, "status": ddt.status})
-    return {"status": status, "ordered_quantity": total_ordered, "delivered_quantity": total_delivered, "residual_quantity": max(Decimal("0"), total_ordered-total_delivered), "over_quantity": max(Decimal("0"), total_delivered-total_ordered), "lines": result_lines, "ddts": ddt_items}
+        delivered = sum(
+            (
+                x.quantity
+                for x in ddt.lines
+                if not x.is_gift and x.order_line_id is not None
+            ),
+            Decimal("0"),
+        )
+
+        ddt_items.append({
+            "id": ddt.id,
+            "number": ddt.ddt_number,
+            "date": ddt.ddt_date,
+            "quantity": delivered,
+            "status": ddt.status,
+        })
+
+    return {
+        "status": status,
+        "ordered_quantity": total_ordered,
+        "delivered_quantity": total_delivered,
+        "residual_quantity": max(
+            Decimal("0"), total_ordered - total_delivered
+        ),
+        "over_quantity": max(
+            Decimal("0"), total_delivered - total_ordered
+        ),
+        "lines": result_lines,
+        "ddts": ddt_items,
+    }
+
 
 
 @router.get("/orders/{order_id}")
