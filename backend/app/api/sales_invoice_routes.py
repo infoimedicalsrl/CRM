@@ -14,7 +14,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from pypdf import PdfReader
 from openpyxl import load_workbook
 
@@ -148,15 +148,80 @@ def serialize(invoice: SalesInvoice, linked_movements: list[BankMovement] | None
 
 
 @router.get("")
-def list_sales_invoices(search: Optional[str] = None, status: Optional[str] = None, db: Session = Depends(get_db)):
+def list_sales_invoices(
+    search: Optional[str] = None,
+    status: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
     q = select(SalesInvoice)
+
     if search:
         term = f"%{search.strip()}%"
-        q = q.where(or_(SalesInvoice.invoice_number.ilike(term), SalesInvoice.customer_name.ilike(term), SalesInvoice.customer_vat.ilike(term)))
-    if status: q = q.where(SalesInvoice.status == status)
-    rows = list(db.scalars(q.order_by(SalesInvoice.issue_date.desc(), SalesInvoice.id.desc())).all())
-    return [serialize(x, list(db.scalars(select(BankMovement).where(BankMovement.linked_sales_invoice_id == x.id)).all()), list(db.scalars(select(CustomerStatementRow).where(CustomerStatementRow.invoice_id == x.id).order_by(CustomerStatementRow.row_date.desc())).all())) for x in rows]
+        q = q.where(
+            or_(
+                SalesInvoice.invoice_number.ilike(term),
+                SalesInvoice.customer_name.ilike(term),
+                SalesInvoice.customer_vat.ilike(term),
+            )
+        )
 
+    if status:
+        q = q.where(SalesInvoice.status == status)
+
+    rows = list(
+        db.scalars(
+            q.order_by(
+                SalesInvoice.issue_date.desc(),
+                SalesInvoice.id.desc(),
+            )
+        ).all()
+    )
+
+    if not rows:
+        return []
+
+    invoice_ids = [invoice.id for invoice in rows]
+
+    # Carica tutti i movimenti bancari in un'unica interrogazione.
+    movements = db.scalars(
+        select(BankMovement)
+        .where(BankMovement.linked_sales_invoice_id.in_(invoice_ids))
+        ddt_rows = db.scalars(
+    select(DeliveryNote)
+    .options(joinedload(DeliveryNote.order))
+    .where(DeliveryNote.customer_id == customer.id)
+    .order_by(DeliveryNote.ddt_date.desc())
+    .limit(100)
+).all()
+    ).all()
+
+    movements_by_invoice = {}
+    for movement in movements:
+        movements_by_invoice.setdefault(
+            movement.linked_sales_invoice_id, []
+        ).append(movement)
+
+    # Carica tutte le righe degli estratti conto in un'unica interrogazione.
+    statement_rows = db.scalars(
+        select(CustomerStatementRow)
+        .where(CustomerStatementRow.invoice_id.in_(invoice_ids))
+        .order_by(CustomerStatementRow.row_date.desc())
+    ).all()
+
+    statements_by_invoice = {}
+    for statement in statement_rows:
+        statements_by_invoice.setdefault(
+            statement.invoice_id, []
+        ).append(statement)
+
+    return [
+        serialize(
+            invoice,
+            movements_by_invoice.get(invoice.id, []),
+            statements_by_invoice.get(invoice.id, []),
+        )
+        for invoice in rows
+    ]
 
 class SalesInvoiceUpdate(BaseModel):
     invoice_number: Optional[str] = Field(None, min_length=1, max_length=128)
