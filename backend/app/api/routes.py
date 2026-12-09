@@ -1961,26 +1961,96 @@ def _pct_change(current: float, previous: float):
 
 @router.get("/dashboard/delivery-summary")
 def dashboard_delivery_summary(db: Session = Depends(get_db)):
-    orders = db.scalars(select(Order)).all()
+    # Quantità consegnate dai DDT, aggregate per riga ordine.
+    delivered_by_line = (
+        select(
+            DeliveryNoteLine.order_line_id.label("order_line_id"),
+            func.coalesce(
+                func.sum(DeliveryNoteLine.quantity), 0
+            ).label("ddt_delivered"),
+        )
+        .where(DeliveryNoteLine.is_gift.is_(False))
+        .group_by(DeliveryNoteLine.order_line_id)
+        .subquery()
+    )
+
+    # Rispetta la precedenza della quantità manuale rispetto ai DDT.
+    effective_delivered = case(
+        (
+            OrderLine.manual_delivered_quantity.is_not(None),
+            OrderLine.manual_delivered_quantity,
+        ),
+        else_=func.coalesce(delivered_by_line.c.ddt_delivered, 0),
+    )
+
+    # Calcola i totali per tutti gli ordini con un'unica query.
+    rows = db.execute(
+        select(
+            Order.id,
+            func.coalesce(
+                func.sum(OrderLine.quantity), 0
+            ).label("total_ordered"),
+            func.coalesce(
+                func.sum(effective_delivered), 0
+            ).label("total_delivered"),
+            func.coalesce(
+                func.max(
+                    case(
+                        (
+                            effective_delivered > OrderLine.quantity,
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("has_overdelivery"),
+        )
+        .select_from(Order)
+        .outerjoin(OrderLine, OrderLine.order_id == Order.id)
+        .outerjoin(
+            delivered_by_line,
+            delivered_by_line.c.order_line_id == OrderLine.id,
+        )
+        .group_by(Order.id)
+    ).all()
+
     open_orders = 0
     partial = 0
     complete = 0
     over = 0
     residual = Decimal("0")
-    for order in orders:
-        summary = _delivery_summary_for_order(db, order.id)
-        if summary["status"] == "NON_CONSEGNATO":
-            open_orders += 1
-        elif summary["status"] == "PARZIALMENTE_CONSEGNATO":
-            partial += 1
-        elif summary["status"] == "COMPLETAMENTE_CONSEGNATO":
-            complete += 1
-        elif summary["status"] == "SOVRACONSEGNATO":
+
+    for row in rows:
+        total_ordered = Decimal(row.total_ordered or 0)
+        total_delivered = Decimal(row.total_delivered or 0)
+
+        if row.has_overdelivery:
             over += 1
-        residual += summary["residual_quantity"]
-    ddt_count = db.scalar(select(func.count(DeliveryNote.id))) or 0
-    return {"open_orders":open_orders,"partial_orders":partial,"complete_orders":complete,"over_orders":over,
-            "residual_quantity":residual,"ddt_count":ddt_count}
+        elif total_delivered >= total_ordered and total_ordered > 0:
+            complete += 1
+        elif total_delivered > 0:
+            partial += 1
+        else:
+            open_orders += 1
+
+        residual += max(
+            Decimal("0"),
+            total_ordered - total_delivered,
+        )
+
+    ddt_count = db.scalar(
+        select(func.count(DeliveryNote.id))
+    ) or 0
+
+    return {
+        "open_orders": open_orders,
+        "partial_orders": partial,
+        "complete_orders": complete,
+        "over_orders": over,
+        "residual_quantity": residual,
+        "ddt_count": ddt_count,
+    }
 
 
 @router.get("/analytics/period-comparison")
