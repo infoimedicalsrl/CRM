@@ -966,8 +966,8 @@ function SalesInvoicesPage() {
           )}
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[1180px] text-left text-sm">
+          <div className="w-full overflow-hidden">
+          <table className="w-full table-fixed text-left text-xs lg:text-sm">
             <thead className="border-b border-[#D0D5E2] bg-[#F0F3FF]">
               <tr>
                 <th className="w-12 px-4 py-3">
