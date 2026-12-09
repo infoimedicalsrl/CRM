@@ -1323,24 +1323,70 @@ def ddt_pdf(ddt_id: int, db: Session = Depends(get_db)):
                     headers={"Content-Disposition": f'inline; filename="{filename}"'})
 
 
+
 @router.get("/ddts/{ddt_id}")
 def ddt_detail(ddt_id: int, db: Session = Depends(get_db)):
-    d = db.get(DeliveryNote, ddt_id)
-    if not d: raise HTTPException(404, "DDT non trovato")
-    c = db.get(Customer, d.customer_id) if d.customer_id else None
-    o = db.get(Order, d.order_id) if d.order_id else None
-    lines=[]
-    for l in d.lines:
-        p=db.get(Product,l.product_id) if l.product_id else None
-        ol=db.get(OrderLine,l.order_line_id) if l.order_line_id else None
-        lines.append({"id":l.id,"supplier_product_code":p.supplier_product_code if p else l.supplier_product_code,"description":l.description,
-                      "quantity":l.quantity,"unit_code":l.unit_code,"lot_number":l.lot_number,"expiry_date":l.expiry_date,
-                      "is_gift":l.is_gift,"is_unordered":l.is_unordered,"product_id":l.product_id,"order_line_id":l.order_line_id,
-                      "order_line_quantity":ol.quantity if ol else None})
-    return {"id":d.id,"ddt_number":d.ddt_number,"ddt_date":d.ddt_date,"customer":{"id":c.id,"name":c.name,"vat_number":c.vat_number} if c else None,
-            "order_id":o.id if o else None,"order_number":o.order_number if o else None,"order_reference":d.order_reference,
-            "status":d.status,"source_filename":d.source_filename,"lines":lines}
+    d = db.scalars(
+        select(DeliveryNote)
+        .options(
+            joinedload(DeliveryNote.customer),
+            joinedload(DeliveryNote.order),
+            joinedload(DeliveryNote.lines).joinedload(
+                DeliveryNoteLine.product
+            ),
+            joinedload(DeliveryNote.lines).joinedload(
+                DeliveryNoteLine.order_line
+            ),
+        )
+        .where(DeliveryNote.id == ddt_id)
+    ).unique().first()
 
+    if not d:
+        raise HTTPException(404, "DDT non trovato")
+
+    c = d.customer
+    o = d.order
+
+    lines = []
+
+    for l in d.lines:
+        p = l.product
+        ol = l.order_line
+
+        lines.append({
+            "id": l.id,
+            "supplier_product_code": (
+                p.supplier_product_code
+                if p else l.supplier_product_code
+            ),
+            "description": l.description,
+            "quantity": l.quantity,
+            "unit_code": l.unit_code,
+            "lot_number": l.lot_number,
+            "expiry_date": l.expiry_date,
+            "is_gift": l.is_gift,
+            "is_unordered": l.is_unordered,
+            "product_id": l.product_id,
+            "order_line_id": l.order_line_id,
+            "order_line_quantity": ol.quantity if ol else None,
+        })
+
+    return {
+        "id": d.id,
+        "ddt_number": d.ddt_number,
+        "ddt_date": d.ddt_date,
+        "customer": {
+            "id": c.id,
+            "name": c.name,
+            "vat_number": c.vat_number,
+        } if c else None,
+        "order_id": o.id if o else None,
+        "order_number": o.order_number if o else None,
+        "order_reference": d.order_reference,
+        "status": d.status,
+        "source_filename": d.source_filename,
+        "lines": lines,
+    }
 
 class DDTLinkPayload(BaseModel):
     order_id: Optional[int] = None
