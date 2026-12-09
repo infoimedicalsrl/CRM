@@ -147,6 +147,7 @@ def _order_filters(
     return filters
 
 
+
 @router.get("/orders")
 def list_orders(
     search: Optional[str] = None,
@@ -155,30 +156,122 @@ def list_orders(
     date_to: Optional[date] = None,
     db: Session = Depends(get_db),
 ):
-    stmt = select(Order, Customer).join(Customer, Order.customer_id == Customer.id)
+    # Somma le quantità consegnate dai DDT per singola riga ordine.
+    ddt_by_line = (
+        select(
+            DeliveryNoteLine.order_line_id.label("order_line_id"),
+            func.coalesce(
+                func.sum(DeliveryNoteLine.quantity), 0
+            ).label("ddt_delivered"),
+        )
+        .where(DeliveryNoteLine.is_gift.is_(False))
+        .group_by(DeliveryNoteLine.order_line_id)
+        .subquery()
+    )
+
+    # Calcola quantità ordinate e consegnate per tutti gli ordini.
+    # Il valore manuale prevale sui DDT solo se maggiore di zero,
+    # replicando esattamente il comportamento precedente.
+    delivery_by_order = (
+        select(
+            OrderLine.order_id.label("order_id"),
+            func.coalesce(
+                func.sum(OrderLine.quantity), 0
+            ).label("total_ordered"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            OrderLine.manual_delivered_quantity > 0,
+                            OrderLine.manual_delivered_quantity,
+                        ),
+                        else_=func.coalesce(
+                            ddt_by_line.c.ddt_delivered, 0
+                        ),
+                    )
+                ),
+                0,
+            ).label("total_delivered"),
+        )
+        .outerjoin(
+            ddt_by_line,
+            ddt_by_line.c.order_line_id == OrderLine.id,
+        )
+        .group_by(OrderLine.order_id)
+        .subquery()
+    )
+
+    stmt = (
+        select(
+            Order,
+            Customer,
+            delivery_by_order.c.total_ordered,
+            delivery_by_order.c.total_delivered,
+        )
+        .join(Customer, Order.customer_id == Customer.id)
+        .outerjoin(
+            delivery_by_order,
+            delivery_by_order.c.order_id == Order.id,
+        )
+    )
+
     filters = _order_filters(date_from, date_to, customer_id)
+
     if search:
         term = f"%{search.strip()}%"
-        filters.append(or_(Order.order_number.ilike(term), Customer.name.ilike(term), Customer.vat_number.ilike(term)))
+        filters.append(
+            or_(
+                Order.order_number.ilike(term),
+                Customer.name.ilike(term),
+                Customer.vat_number.ilike(term),
+            )
+        )
+
     if filters:
         stmt = stmt.where(and_(*filters))
-    rows = db.execute(stmt.order_by(Order.order_date.desc(), Order.id.desc())).all()
-    return [
-        {
-            "id": o.id,
-            "order_number": o.order_number,
-            "order_date": o.order_date,
-            "customer_id": c.id,
-            "customer": c.name,
-            "customer_vat": c.vat_number,
-            "currency": o.currency,
-            "total_net": o.total_net,
-            "total_vat": o.total_vat,
-            "total_gross": o.total_gross,
-            "status": _get_order_status(db, o.id),
-        }
-        for o, c in rows
-    ]
+
+    rows = db.execute(
+        stmt.order_by(Order.order_date.desc(), Order.id.desc())
+    ).all()
+
+    result = []
+
+    for order, customer, ordered_value, delivered_value in rows:
+        total_ordered = Decimal(ordered_value or 0)
+        total_delivered = Decimal(delivered_value or 0)
+
+        residual = max(
+            Decimal("0"),
+            total_ordered - total_delivered,
+        )
+
+        if residual > 0 and total_ordered > 0:
+            status = "DA_EVADERE"
+        elif total_delivered >= total_ordered:
+            status = "EVASO"
+        elif total_delivered > 0:
+            status = "PARZIALE"
+        else:
+            status = "DA_EVADERE"
+
+        result.append(
+            {
+                "id": order.id,
+                "order_number": order.order_number,
+                "order_date": order.order_date,
+                "customer_id": customer.id,
+                "customer": customer.name,
+                "customer_vat": customer.vat_number,
+                "currency": order.currency,
+                "total_net": order.total_net,
+                "total_vat": order.total_vat,
+                "total_gross": order.total_gross,
+                "status": status,
+            }
+        )
+
+    return result
+
 
 
 
