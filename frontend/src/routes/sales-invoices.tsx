@@ -966,7 +966,7 @@ function SalesInvoicesPage() {
         </div>
 
          
-          <div className="w-full overflow-hidden">
+          
             
           <div className="w-full overflow-x-auto">
             <table className="w-full border-collapse text-left">
