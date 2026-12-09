@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.database.database import SessionLocal, month_expr
 from app.database.models import Customer, ImportJob, Order, OrderLine, Product, ProductCodeVariant, DeliveryNote, DeliveryNoteLine, SalesInvoice, BankMovement
@@ -147,6 +147,7 @@ def _order_filters(
     return filters
 
 
+
 @router.get("/orders")
 def list_orders(
     search: Optional[str] = None,
@@ -155,76 +156,230 @@ def list_orders(
     date_to: Optional[date] = None,
     db: Session = Depends(get_db),
 ):
-    stmt = select(Order, Customer).join(Customer, Order.customer_id == Customer.id)
+    # Somma le quantità consegnate dai DDT per singola riga ordine.
+    ddt_by_line = (
+        select(
+            DeliveryNoteLine.order_line_id.label("order_line_id"),
+            func.coalesce(
+                func.sum(DeliveryNoteLine.quantity), 0
+            ).label("ddt_delivered"),
+        )
+        .group_by(DeliveryNoteLine.order_line_id)
+        .subquery()
+    )
+
+    # Calcola quantità ordinate e consegnate per tutti gli ordini.
+    # Il valore manuale prevale sui DDT solo se maggiore di zero,
+    # replicando esattamente il comportamento precedente.
+    delivery_by_order = (
+        select(
+            OrderLine.order_id.label("order_id"),
+            func.coalesce(
+                func.sum(OrderLine.quantity), 0
+            ).label("total_ordered"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            OrderLine.manual_delivered_quantity > 0,
+                            OrderLine.manual_delivered_quantity,
+                        ),
+                        else_=func.coalesce(
+                            ddt_by_line.c.ddt_delivered, 0
+                        ),
+                    )
+                ),
+                0,
+            ).label("total_delivered"),
+        )
+        .outerjoin(
+            ddt_by_line,
+            ddt_by_line.c.order_line_id == OrderLine.id,
+        )
+        .group_by(OrderLine.order_id)
+        .subquery()
+    )
+
+    stmt = (
+        select(
+            Order,
+            Customer,
+            delivery_by_order.c.total_ordered,
+            delivery_by_order.c.total_delivered,
+        )
+        .join(Customer, Order.customer_id == Customer.id)
+        .outerjoin(
+            delivery_by_order,
+            delivery_by_order.c.order_id == Order.id,
+        )
+    )
+
     filters = _order_filters(date_from, date_to, customer_id)
+
     if search:
         term = f"%{search.strip()}%"
-        filters.append(or_(Order.order_number.ilike(term), Customer.name.ilike(term), Customer.vat_number.ilike(term)))
+        filters.append(
+            or_(
+                Order.order_number.ilike(term),
+                Customer.name.ilike(term),
+                Customer.vat_number.ilike(term),
+            )
+        )
+
     if filters:
         stmt = stmt.where(and_(*filters))
-    rows = db.execute(stmt.order_by(Order.order_date.desc(), Order.id.desc())).all()
-    return [
-        {
-            "id": o.id,
-            "order_number": o.order_number,
-            "order_date": o.order_date,
-            "customer_id": c.id,
-            "customer": c.name,
-            "customer_vat": c.vat_number,
-            "currency": o.currency,
-            "total_net": o.total_net,
-            "total_vat": o.total_vat,
-            "total_gross": o.total_gross,
-            "status": _get_order_status(db, o.id),
-        }
-        for o, c in rows
-    ]
+
+    rows = db.execute(
+        stmt.order_by(Order.order_date.desc(), Order.id.desc())
+    ).all()
+
+    result = []
+
+    for order, customer, ordered_value, delivered_value in rows:
+        total_ordered = Decimal(ordered_value or 0)
+        total_delivered = Decimal(delivered_value or 0)
+
+        residual = max(
+            Decimal("0"),
+            total_ordered - total_delivered,
+        )
+
+        if residual > 0 and total_ordered > 0:
+            status = "DA_EVADERE"
+        elif total_delivered >= total_ordered:
+            status = "EVASO"
+        elif total_delivered > 0:
+            status = "PARZIALE"
+        else:
+            status = "DA_EVADERE"
+
+        result.append(
+            {
+                "id": order.id,
+                "order_number": order.order_number,
+                "order_date": order.order_date,
+                "customer_id": customer.id,
+                "customer": customer.name,
+                "customer_vat": customer.vat_number,
+                "currency": order.currency,
+                "total_net": order.total_net,
+                "total_vat": order.total_vat,
+                "total_gross": order.total_gross,
+                "status": status,
+            }
+        )
+
+    return result
+
+
 
 
 
 def _delivery_summary_for_order(db: Session, order_id: int):
     order = db.get(Order, order_id)
     if not order:
-        return {"status": "NON_CONSEGNATO", "ordered_quantity": 0, "delivered_quantity": 0, "residual_quantity": 0, "lines": [], "ddts": []}
-    lines = db.scalars(select(OrderLine).where(OrderLine.order_id == order_id).order_by(OrderLine.id)).all()
+        return {
+            "status": "NON_CONSEGNATO",
+            "ordered_quantity": 0,
+            "delivered_quantity": 0,
+            "residual_quantity": 0,
+            "lines": [],
+            "ddts": [],
+        }
+
+    # Carica tutte le righe dell'ordine insieme ai prodotti collegati.
+    lines = db.scalars(
+        select(OrderLine)
+        .options(joinedload(OrderLine.product))
+        .where(OrderLine.order_id == order_id)
+        .order_by(OrderLine.id)
+    ).all()
+
+    # Calcola in un'unica query le quantità consegnate per riga ordine.
+    delivered_rows = db.execute(
+        select(
+            DeliveryNoteLine.order_line_id,
+            func.coalesce(func.sum(DeliveryNoteLine.quantity), 0),
+        )
+        .where(
+            DeliveryNoteLine.order_line_id.in_(
+                [line.id for line in lines]
+            ),
+            DeliveryNoteLine.is_gift.is_(False),
+        )
+        .group_by(DeliveryNoteLine.order_line_id)
+    ).all() if lines else []
+
+    delivered_by_line = {
+        line_id: Decimal(quantity or 0)
+        for line_id, quantity in delivered_rows
+    }
+
+    # Carica i DDT e le relative righe con un caricamento anticipato.
+    ddts = db.scalars(
+        select(DeliveryNote)
+        .options(joinedload(DeliveryNote.lines))
+        .where(DeliveryNote.order_id == order_id)
+        .order_by(DeliveryNote.ddt_date, DeliveryNote.id)
+    ).unique().all()
+
     result_lines = []
     total_ordered = Decimal("0")
     total_delivered = Decimal("0")
-    ddts = db.scalars(select(DeliveryNote).where(DeliveryNote.order_id == order_id).order_by(DeliveryNote.ddt_date, DeliveryNote.id)).all()
+
     for ol in lines:
-        ddt_delivered = db.scalar(
-            select(func.coalesce(func.sum(DeliveryNoteLine.quantity), 0))
-            .where(
-                DeliveryNoteLine.order_line_id == ol.id,
-                DeliveryNoteLine.is_gift.is_(False),
-            )
-        ) or Decimal("0")
+        ddt_delivered = delivered_by_line.get(
+            ol.id, Decimal("0")
+        )
+
         ordered = Decimal(ol.quantity)
-        # A manual value is an explicit override. If it is not set, the
-        # delivered quantity is derived exclusively from the real DDT links.
+
+        # Il valore manuale prevale sui DDT quando è impostato.
         delivered = (
             Decimal(ol.manual_delivered_quantity)
             if ol.manual_delivered_quantity is not None
-            else Decimal(ddt_delivered)
+            else ddt_delivered
         )
+
         residual = max(Decimal("0"), ordered - delivered)
         over = max(Decimal("0"), delivered - ordered)
+
         total_ordered += ordered
         total_delivered += delivered
+
         result_lines.append({
             "order_line_id": ol.id,
             "product_id": ol.product_id,
-            "supplier_product_code": ol.product.supplier_product_code if ol.product else "",
+            "supplier_product_code": (
+                ol.product.supplier_product_code
+                if ol.product else ""
+            ),
             "description": ol.description_snapshot,
             "unit_code": ol.unit_code,
             "ordered_quantity": ordered,
             "delivered_quantity": delivered,
             "ddt_delivered_quantity": Decimal(ddt_delivered),
-            "manual_delivered_quantity": Decimal(ol.manual_delivered_quantity) if ol.manual_delivered_quantity is not None else None,
+            "manual_delivered_quantity": (
+                Decimal(ol.manual_delivered_quantity)
+                if ol.manual_delivered_quantity is not None
+                else None
+            ),
             "residual_quantity": residual,
             "over_quantity": over,
-            "status": "SOVRACONSEGNATO" if over > 0 else ("COMPLETAMENTE_CONSEGNATO" if delivered >= ordered else ("PARZIALMENTE_CONSEGNATO" if delivered > 0 else "NON_CONSEGNATO")),
+            "status": (
+                "SOVRACONSEGNATO" if over > 0
+                else (
+                    "COMPLETAMENTE_CONSEGNATO"
+                    if delivered >= ordered
+                    else (
+                        "PARZIALMENTE_CONSEGNATO"
+                        if delivered > 0
+                        else "NON_CONSEGNATO"
+                    )
+                )
+            ),
         })
+
     if any(x["over_quantity"] > 0 for x in result_lines):
         status = "SOVRACONSEGNATO"
     elif total_delivered >= total_ordered and total_ordered > 0:
@@ -233,11 +388,41 @@ def _delivery_summary_for_order(db: Session, order_id: int):
         status = "PARZIALMENTE_CONSEGNATO"
     else:
         status = "NON_CONSEGNATO"
+
     ddt_items = []
+
     for ddt in ddts:
-        delivered = sum((x.quantity for x in ddt.lines if not x.is_gift and x.order_line_id is not None), Decimal("0"))
-        ddt_items.append({"id": ddt.id, "number": ddt.ddt_number, "date": ddt.ddt_date, "quantity": delivered, "status": ddt.status})
-    return {"status": status, "ordered_quantity": total_ordered, "delivered_quantity": total_delivered, "residual_quantity": max(Decimal("0"), total_ordered-total_delivered), "over_quantity": max(Decimal("0"), total_delivered-total_ordered), "lines": result_lines, "ddts": ddt_items}
+        delivered = sum(
+            (
+                x.quantity
+                for x in ddt.lines
+                if not x.is_gift and x.order_line_id is not None
+            ),
+            Decimal("0"),
+        )
+
+        ddt_items.append({
+            "id": ddt.id,
+            "number": ddt.ddt_number,
+            "date": ddt.ddt_date,
+            "quantity": delivered,
+            "status": ddt.status,
+        })
+
+    return {
+        "status": status,
+        "ordered_quantity": total_ordered,
+        "delivered_quantity": total_delivered,
+        "residual_quantity": max(
+            Decimal("0"), total_ordered - total_delivered
+        ),
+        "over_quantity": max(
+            Decimal("0"), total_delivered - total_ordered
+        ),
+        "lines": result_lines,
+        "ddts": ddt_items,
+    }
+
 
 
 @router.get("/orders/{order_id}")
@@ -293,16 +478,26 @@ def order_detail(order_id: int, db: Session = Depends(get_db)):
 @router.patch("/orders/{order_id}")
 def update_order(order_id: int, payload: OrderUpdate, db: Session = Depends(get_db)):
     order = db.get(Order, order_id)
+
     if not order:
         raise HTTPException(404, "Ordine non trovato")
 
     if payload.order_number is not None:
         number = payload.order_number.strip()
+
         duplicate = db.scalar(
-            select(Order).where(Order.order_number == number, Order.id != order_id)
+            select(Order).where(
+                Order.order_number == number,
+                Order.id != order_id,
+            )
         )
+
         if duplicate:
-            raise HTTPException(409, f"Esiste già un ordine con numero {number}")
+            raise HTTPException(
+                409,
+                f"Esiste già un ordine con numero {number}",
+            )
+
         order.order_number = number
 
     if payload.order_date is not None:
@@ -310,69 +505,146 @@ def update_order(order_id: int, payload: OrderUpdate, db: Session = Depends(get_
 
     if payload.customer_id is not None:
         customer = db.get(Customer, payload.customer_id)
+
         if not customer:
             raise HTTPException(422, "Cliente non valido")
+
         order.customer_id = customer.id
 
     if payload.lines is not None:
         existing_lines = {
             line.id: line
-            for line in db.scalars(select(OrderLine).where(OrderLine.order_id == order_id)).all()
+            for line in db.scalars(
+                select(OrderLine)
+                .options(joinedload(OrderLine.product))
+                .where(OrderLine.order_id == order_id)
+            ).all()
         }
+
+        first_change_by_code = {}
+
+        for change in payload.lines:
+            if change.supplier_product_code is not None:
+                display_code = change.supplier_product_code.strip()
+
+                if not display_code:
+                    raise HTTPException(
+                        422,
+                        "Il codice fornitore non può essere vuoto",
+                    )
+
+                normalized = normalize_product_code(display_code)
+                first_change_by_code.setdefault(normalized, change)
+
+        normalized_codes = set(first_change_by_code)
+
+        products = (
+            db.scalars(
+                select(Product)
+                .where(_normalized_product_expr().in_(normalized_codes))
+                .order_by(Product.id)
+            ).all()
+            if normalized_codes
+            else []
+        )
+
+        product_by_code = {}
+
+        for product in products:
+            product_by_code.setdefault(
+                normalize_product_code(product.supplier_product_code),
+                product,
+            )
+
+        new_products = {}
+
+        for normalized, change in first_change_by_code.items():
+            if normalized not in product_by_code:
+                product = Product(
+                    supplier_product_code=change.supplier_product_code.strip(),
+                    description=change.description,
+                )
+                db.add(product)
+                new_products[normalized] = product
+
+        if new_products:
+            db.flush()
+            product_by_code.update(new_products)
+
         for change in payload.lines:
             line = existing_lines.get(change.id)
+
             if line is None:
-                raise HTTPException(422, f"Riga ordine {change.id} non valida")
+                raise HTTPException(
+                    422,
+                    f"Riga ordine {change.id} non valida",
+                )
 
             if change.line_number is not None:
                 line.line_number = change.line_number.strip()
+
             if change.description is not None:
                 line.description_snapshot = change.description.strip() or None
+
             if change.quantity is not None:
                 line.quantity = change.quantity
+
             if change.unit_code is not None:
                 line.unit_code = normalize_unit_code(change.unit_code)
+
             if change.unit_price is not None:
                 line.unit_price = change.unit_price
+
             if change.vat_category is not None:
                 line.vat_category = change.vat_category.strip() or None
+
             if change.vat_rate is not None:
                 line.vat_rate = change.vat_rate
 
             if change.supplier_product_code is not None:
-                display_code = change.supplier_product_code.strip()
-                if not display_code:
-                    raise HTTPException(422, "Il codice fornitore non può essere vuoto")
-                target = db.scalar(select(Product).where(_product_code_filter(display_code)))
-                if target is None:
-                    target = Product(
-                        supplier_product_code=display_code,
-                        description=line.description_snapshot,
-                    )
-                    db.add(target)
-                    db.flush()
+                normalized = normalize_product_code(
+                    change.supplier_product_code.strip()
+                )
+                target = product_by_code[normalized]
+
                 line.product_id = target.id
+
                 if line.description_snapshot:
                     target.description = line.description_snapshot
-            elif line.product_id and line.description_snapshot:
-                product = db.get(Product, line.product_id)
-                if product:
-                    product.description = line.description_snapshot
 
-            # Manual edits use quantity × unit price as the line's commercial value.
-            line.line_net = (line.quantity * line.unit_price).quantize(Decimal("0.01"))
-            line.line_vat = (line.line_net * line.vat_rate / Decimal("100")).quantize(Decimal("0.01"))
+            elif line.product and line.description_snapshot:
+                line.product.description = line.description_snapshot
+
+            line.line_net = (
+                line.quantity * line.unit_price
+            ).quantize(Decimal("0.01"))
+
+            line.line_vat = (
+                line.line_net * line.vat_rate / Decimal("100")
+            ).quantize(Decimal("0.01"))
+
             line.line_gross = line.line_net + line.line_vat
 
-        db.flush()
-        all_lines = db.scalars(select(OrderLine).where(OrderLine.order_id == order_id)).all()
-        order.total_net = sum((line.line_net for line in all_lines), Decimal("0"))
-        order.total_vat = sum((line.line_vat for line in all_lines), Decimal("0"))
-        order.total_gross = sum((line.line_gross for line in all_lines), Decimal("0"))
+        all_lines = list(existing_lines.values())
+
+        order.total_net = sum(
+            (line.line_net for line in all_lines),
+            Decimal("0"),
+        )
+        order.total_vat = sum(
+            (line.line_vat for line in all_lines),
+            Decimal("0"),
+        )
+        order.total_gross = sum(
+            (line.line_gross for line in all_lines),
+            Decimal("0"),
+        )
 
     db.commit()
+
     refresh_order_delivery(db, order_id)
     db.commit()
+
     return order_detail(order_id, db)
 
 
@@ -407,23 +679,50 @@ def update_order_delivery_line(
 @router.delete("/orders/{order_id}")
 def delete_order(order_id: int, db: Session = Depends(get_db)):
     order = db.get(Order, order_id)
+
     if not order:
         raise HTTPException(404, "Ordine non trovato")
 
-    product_ids = [line.product_id for line in order.lines]
+    product_ids = {
+        line.product_id
+        for line in order.lines
+        if line.product_id is not None
+    }
+
     db.delete(order)
     db.flush()
 
-    # Products exist only as a catalog derived from imported orders. Remove
-    # entries that became orphaned after deleting the order.
-    for product_id in set(product_ids):
-        still_used = db.scalar(select(OrderLine.id).where(OrderLine.product_id == product_id).limit(1))
-        if still_used is None:
-            product = db.get(Product, product_id)
-            if product:
-                db.delete(product)
+    if product_ids:
+        # Non eliminare prodotti ancora utilizzati da altri ordini o DDT.
+        used_product_ids = set(
+            db.execute(
+                select(OrderLine.product_id)
+                .where(OrderLine.product_id.in_(product_ids))
+                .union(
+                    select(DeliveryNoteLine.product_id).where(
+                        DeliveryNoteLine.product_id.in_(product_ids)
+                    )
+                )
+            ).scalars().all()
+        )
+
+        orphaned_ids = product_ids - used_product_ids
+
+        if orphaned_ids:
+            db.execute(
+                ProductCodeVariant.__table__.delete().where(
+                    ProductCodeVariant.product_id.in_(orphaned_ids)
+                )
+            )
+
+            db.execute(
+                Product.__table__.delete().where(
+                    Product.id.in_(orphaned_ids)
+                )
+            )
 
     db.commit()
+
     return {"status": "deleted", "id": order_id}
 
 
@@ -1042,6 +1341,7 @@ def zero_value(
 
 
 
+
 @router.get("/ddts")
 def list_ddts(
     search: Optional[str] = None,
@@ -1051,24 +1351,74 @@ def list_ddts(
     status: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
-    stmt = select(DeliveryNote, Customer, Order).outerjoin(Customer, DeliveryNote.customer_id == Customer.id).outerjoin(Order, DeliveryNote.order_id == Order.id)
+    stmt = (
+        select(DeliveryNote, Customer, Order)
+        .options(joinedload(DeliveryNote.lines))
+        .outerjoin(Customer, DeliveryNote.customer_id == Customer.id)
+        .outerjoin(Order, DeliveryNote.order_id == Order.id)
+    )
+
     filters = []
-    if customer_id: filters.append(DeliveryNote.customer_id == customer_id)
-    if date_from: filters.append(DeliveryNote.ddt_date >= date_from)
-    if date_to: filters.append(DeliveryNote.ddt_date <= date_to)
-    if status: filters.append(DeliveryNote.status == status)
+
+    if customer_id:
+        filters.append(DeliveryNote.customer_id == customer_id)
+    if date_from:
+        filters.append(DeliveryNote.ddt_date >= date_from)
+    if date_to:
+        filters.append(DeliveryNote.ddt_date <= date_to)
+    if status:
+        filters.append(DeliveryNote.status == status)
+
     if search:
         term = f"%{search.strip()}%"
-        filters.append(or_(DeliveryNote.ddt_number.ilike(term), DeliveryNote.order_reference.ilike(term), Customer.name.ilike(term), Order.order_number.ilike(term)))
-    if filters: stmt = stmt.where(and_(*filters))
-    rows = db.execute(stmt.order_by(DeliveryNote.ddt_date.desc(), DeliveryNote.id.desc())).all()
-    result=[]
-    for d,c,o in rows:
-        qty=sum((x.quantity for x in d.lines), Decimal("0"))
-        result.append({"id":d.id,"ddt_number":d.ddt_number,"ddt_date":d.ddt_date,"customer_id":c.id if c else None,"customer_name":c.name if c else None,
-                       "order_id":o.id if o else None,"order_number":o.order_number if o else None,"order_reference":d.order_reference,
-                       "status":d.status,"source_filename":d.source_filename,"line_count":len(d.lines),"quantity":qty})
+        filters.append(
+            or_(
+                DeliveryNote.ddt_number.ilike(term),
+                DeliveryNote.order_reference.ilike(term),
+                Customer.name.ilike(term),
+                Order.order_number.ilike(term),
+            )
+        )
+
+    if filters:
+        stmt = stmt.where(and_(*filters))
+
+    rows = (
+        db.execute(
+            stmt.order_by(
+                DeliveryNote.ddt_date.desc(),
+                DeliveryNote.id.desc()
+            )
+        )
+        .unique()
+        .all()
+    )
+
+    result = []
+
+    for d, c, o in rows:
+        qty = sum(
+            (x.quantity for x in d.lines),
+            Decimal("0")
+        )
+
+        result.append({
+            "id": d.id,
+            "ddt_number": d.ddt_number,
+            "ddt_date": d.ddt_date,
+            "customer_id": c.id if c else None,
+            "customer_name": c.name if c else None,
+            "order_id": o.id if o else None,
+            "order_number": o.order_number if o else None,
+            "order_reference": d.order_reference,
+            "status": d.status,
+            "source_filename": d.source_filename,
+            "line_count": len(d.lines),
+            "quantity": qty,
+        })
+
     return result
+
 
 
 @router.get("/ddts/{ddt_id}/pdf")
@@ -1087,24 +1437,70 @@ def ddt_pdf(ddt_id: int, db: Session = Depends(get_db)):
                     headers={"Content-Disposition": f'inline; filename="{filename}"'})
 
 
+
 @router.get("/ddts/{ddt_id}")
 def ddt_detail(ddt_id: int, db: Session = Depends(get_db)):
-    d = db.get(DeliveryNote, ddt_id)
-    if not d: raise HTTPException(404, "DDT non trovato")
-    c = db.get(Customer, d.customer_id) if d.customer_id else None
-    o = db.get(Order, d.order_id) if d.order_id else None
-    lines=[]
-    for l in d.lines:
-        p=db.get(Product,l.product_id) if l.product_id else None
-        ol=db.get(OrderLine,l.order_line_id) if l.order_line_id else None
-        lines.append({"id":l.id,"supplier_product_code":p.supplier_product_code if p else l.supplier_product_code,"description":l.description,
-                      "quantity":l.quantity,"unit_code":l.unit_code,"lot_number":l.lot_number,"expiry_date":l.expiry_date,
-                      "is_gift":l.is_gift,"is_unordered":l.is_unordered,"product_id":l.product_id,"order_line_id":l.order_line_id,
-                      "order_line_quantity":ol.quantity if ol else None})
-    return {"id":d.id,"ddt_number":d.ddt_number,"ddt_date":d.ddt_date,"customer":{"id":c.id,"name":c.name,"vat_number":c.vat_number} if c else None,
-            "order_id":o.id if o else None,"order_number":o.order_number if o else None,"order_reference":d.order_reference,
-            "status":d.status,"source_filename":d.source_filename,"lines":lines}
+    d = db.scalars(
+        select(DeliveryNote)
+        .options(
+            joinedload(DeliveryNote.customer),
+            joinedload(DeliveryNote.order),
+            joinedload(DeliveryNote.lines).joinedload(
+                DeliveryNoteLine.product
+            ),
+            joinedload(DeliveryNote.lines).joinedload(
+                DeliveryNoteLine.order_line
+            ),
+        )
+        .where(DeliveryNote.id == ddt_id)
+    ).unique().first()
 
+    if not d:
+        raise HTTPException(404, "DDT non trovato")
+
+    c = d.customer
+    o = d.order
+
+    lines = []
+
+    for l in d.lines:
+        p = l.product
+        ol = l.order_line
+
+        lines.append({
+            "id": l.id,
+            "supplier_product_code": (
+                p.supplier_product_code
+                if p else l.supplier_product_code
+            ),
+            "description": l.description,
+            "quantity": l.quantity,
+            "unit_code": l.unit_code,
+            "lot_number": l.lot_number,
+            "expiry_date": l.expiry_date,
+            "is_gift": l.is_gift,
+            "is_unordered": l.is_unordered,
+            "product_id": l.product_id,
+            "order_line_id": l.order_line_id,
+            "order_line_quantity": ol.quantity if ol else None,
+        })
+
+    return {
+        "id": d.id,
+        "ddt_number": d.ddt_number,
+        "ddt_date": d.ddt_date,
+        "customer": {
+            "id": c.id,
+            "name": c.name,
+            "vat_number": c.vat_number,
+        } if c else None,
+        "order_id": o.id if o else None,
+        "order_number": o.order_number if o else None,
+        "order_reference": d.order_reference,
+        "status": d.status,
+        "source_filename": d.source_filename,
+        "lines": lines,
+    }
 
 class DDTLinkPayload(BaseModel):
     order_id: Optional[int] = None
@@ -1216,83 +1612,226 @@ def ddt_manual_order_search(
 
 @router.get("/ddts/{ddt_id}/suggestions")
 def ddt_order_suggestions(ddt_id: int, db: Session = Depends(get_db)):
-    d = db.get(DeliveryNote, ddt_id)
+    d = db.scalars(
+        select(DeliveryNote)
+        .options(
+            joinedload(DeliveryNote.customer),
+            joinedload(DeliveryNote.lines),
+        )
+        .where(DeliveryNote.id == ddt_id)
+    ).unique().first()
+
     if not d:
         raise HTTPException(404, "DDT non trovato")
+
     if d.order_id:
         return []
 
-    d_customer = db.get(Customer, d.customer_id) if d.customer_id else None
-    d_customer_name = normalize_customer_name(d_customer.name) if d_customer else ""
-    d_customer_vat = (d_customer.vat_number or "").strip().upper() if d_customer else ""
-    d_codes = {normalize_product_code(x.supplier_product_code) for x in d.lines}
+    d_customer = d.customer
+    d_customer_name = (
+        normalize_customer_name(d_customer.name)
+        if d_customer else ""
+    )
+    d_customer_vat = (
+        (d_customer.vat_number or "").strip().upper()
+        if d_customer else ""
+    )
+
+    d_codes = {
+        normalize_product_code(line.supplier_product_code)
+        for line in d.lines
+    }
+
+    orders = db.scalars(
+        select(Order)
+        .options(
+            joinedload(Order.customer),
+            joinedload(Order.lines).joinedload(OrderLine.product),
+        )
+        .order_by(Order.order_date.desc())
+    ).unique().all()
+
     candidates = []
 
-    for order in db.scalars(select(Order).order_by(Order.order_date.desc())).all():
-        customer = db.get(Customer, order.customer_id)
-        customer_name = normalize_customer_name(customer.name) if customer else ""
-        customer_vat = (customer.vat_number or "").strip().upper() if customer else ""
-        same_customer = bool(d.customer_id and order.customer_id == d.customer_id) or bool(
-            d_customer_name and customer_name and d_customer_name.casefold() == customer_name.casefold()
-        ) or bool(d_customer_vat and customer_vat and d_customer_vat == customer_vat)
+    for order in orders:
+        customer = order.customer
 
-        order_codes = {normalize_product_code(x.product.supplier_product_code) for x in order.lines if x.product}
+        customer_name = (
+            normalize_customer_name(customer.name)
+            if customer else ""
+        )
+        customer_vat = (
+            (customer.vat_number or "").strip().upper()
+            if customer else ""
+        )
+
+        same_customer = (
+            bool(d.customer_id and order.customer_id == d.customer_id)
+            or bool(
+                d_customer_name
+                and customer_name
+                and d_customer_name.casefold() == customer_name.casefold()
+            )
+            or bool(
+                d_customer_vat
+                and customer_vat
+                and d_customer_vat == customer_vat
+            )
+        )
+
+        order_codes = {
+            normalize_product_code(line.product.supplier_product_code)
+            for line in order.lines
+            if line.product
+        }
+
         overlap = len(d_codes & order_codes)
         days = abs((d.ddt_date - order.order_date).days)
-        reference_match = order_references_match(d.order_reference, order.order_number)
-        score = (100 * int(same_customer)) + overlap * 30 + max(0, 30 - min(days, 30)) + (200 if reference_match else 0)
+        reference_match = order_references_match(
+            d.order_reference,
+            order.order_number,
+        )
+
+        score = (
+            100 * int(same_customer)
+            + overlap * 30
+            + max(0, 30 - min(days, 30))
+            + (200 if reference_match else 0)
+        )
+
         if overlap == 0 and not reference_match:
             score = max(0, score - 20)
-        candidates.append((score, order, overlap, same_customer, reference_match))
 
-    candidates.sort(key=lambda x: (x[0], x[1].order_date), reverse=True)
-    return [{
-        "id":o.id,
-        "order_number":o.order_number,
-        "order_date":o.order_date,
-        "customer_id":o.customer_id,
-        "match_products":overlap,
-        "reference_match":reference_match,
-        "same_customer":same_customer,
-        "score":score,
-    } for score,o,overlap,same_customer,reference_match in candidates[:5]]
+        candidates.append(
+            (score, order, overlap, same_customer, reference_match)
+        )
+
+    candidates.sort(
+        key=lambda x: (x[0], x[1].order_date),
+        reverse=True,
+    )
+
+    return [
+        {
+            "id": order.id,
+            "order_number": order.order_number,
+            "order_date": order.order_date,
+            "customer_id": order.customer_id,
+            "match_products": overlap,
+            "reference_match": reference_match,
+            "same_customer": same_customer,
+            "score": score,
+        }
+        for score, order, overlap, same_customer, reference_match
+        in candidates[:5]
+    ]
 
 
 @router.patch("/ddts/{ddt_id}")
 def update_ddt(ddt_id: int, payload: DDTUpdate, db: Session = Depends(get_db)):
-    d = db.get(DeliveryNote, ddt_id)
-    if not d: raise HTTPException(404, "DDT non trovato")
-    if payload.ddt_number is not None: d.ddt_number = payload.ddt_number.strip()
-    if payload.ddt_date is not None: d.ddt_date = payload.ddt_date
+    d = db.scalars(
+        select(DeliveryNote)
+        .options(joinedload(DeliveryNote.lines))
+        .where(DeliveryNote.id == ddt_id)
+    ).unique().first()
+
+    if not d:
+        raise HTTPException(404, "DDT non trovato")
+
+    if payload.ddt_number is not None:
+        d.ddt_number = payload.ddt_number.strip()
+
+    if payload.ddt_date is not None:
+        d.ddt_date = payload.ddt_date
+
     if payload.customer_id is not None:
-        c=db.get(Customer,payload.customer_id)
-        if not c: raise HTTPException(422,"Cliente non valido")
-        d.customer_id=c.id
+        customer = db.get(Customer, payload.customer_id)
+        if not customer:
+            raise HTTPException(422, "Cliente non valido")
+        d.customer_id = customer.id
+
     if payload.order_id is not None:
-        order=db.get(Order,payload.order_id)
-        if not order: raise HTTPException(422,"Ordine non valido")
-        d.order_id=order.id
+        order = db.get(Order, payload.order_id)
+        if not order:
+            raise HTTPException(422, "Ordine non valido")
+        d.order_id = order.id
+
     if payload.lines is not None:
-        existing={x.id:x for x in d.lines}
+        existing = {line.id: line for line in d.lines}
+
+        product_codes = {
+            normalize_product_code(change.supplier_product_code.strip())
+            for change in payload.lines
+            if change.supplier_product_code is not None
+        }
+
+        products = (
+            db.scalars(
+                select(Product).where(
+                    _normalized_product_expr().in_(product_codes)
+                ).order_by(Product.id)
+            ).all()
+            if product_codes
+            else []
+        )
+
+        product_by_code = {}
+        for product in products:
+            product_by_code.setdefault(
+                normalize_product_code(product.supplier_product_code),
+                product,
+            )
+
         for change in payload.lines:
-            line=existing.get(change.id)
-            if not line: raise HTTPException(422,f"Riga DDT {change.id} non valida")
+            line = existing.get(change.id)
+
+            if not line:
+                raise HTTPException(
+                    422,
+                    f"Riga DDT {change.id} non valida",
+                )
+
             if change.supplier_product_code is not None:
-                line.supplier_product_code=change.supplier_product_code.strip()
-                product=db.scalar(select(Product).where(_product_code_filter(line.supplier_product_code)))
-                line.product_id=product.id if product else None
-            if change.description is not None: line.description=change.description.strip() or None
-            if change.quantity is not None: line.quantity=change.quantity
-            if change.unit_code is not None: line.unit_code=normalize_unit_code(change.unit_code)
-            if change.lot_number is not None: line.lot_number=change.lot_number.strip() or None
-            if change.expiry_date is not None: line.expiry_date=change.expiry_date
-            if change.is_gift is not None: line.is_gift=change.is_gift
-            if line.is_gift: line.order_line_id=None; line.is_unordered=False
+                line.supplier_product_code = (
+                    change.supplier_product_code.strip()
+                )
+
+                product = product_by_code.get(
+                    normalize_product_code(line.supplier_product_code)
+                )
+                line.product_id = product.id if product else None
+
+            if change.description is not None:
+                line.description = change.description.strip() or None
+
+            if change.quantity is not None:
+                line.quantity = change.quantity
+
+            if change.unit_code is not None:
+                line.unit_code = normalize_unit_code(change.unit_code)
+
+            if change.lot_number is not None:
+                line.lot_number = change.lot_number.strip() or None
+
+            if change.expiry_date is not None:
+                line.expiry_date = change.expiry_date
+
+            if change.is_gift is not None:
+                line.is_gift = change.is_gift
+
+            if line.is_gift:
+                line.order_line_id = None
+                line.is_unordered = False
+
     db.flush()
-    if d.order_id: refresh_order_delivery(db,d.order_id)
-    refresh_ddt_status(db,d)
+
+    if d.order_id:
+        refresh_order_delivery(db, d.order_id)
+
+    refresh_ddt_status(db, d)
     db.commit()
-    return ddt_detail(ddt_id,db)
+
+    return ddt_detail(ddt_id, db)
 
 
 @router.patch("/ddts/{ddt_id}/link")
@@ -1506,11 +2045,66 @@ def upload_multiple_imports(files: list[UploadFile] = File(...), db: Session = D
 
 
 @router.get("/exports/ddts")
-def export_ddts(format: str = Query("xlsx", pattern="^(csv|xlsx)$"), db: Session = Depends(get_db)):
-    rows=db.execute(select(DeliveryNote,Customer,Order).outerjoin(Customer,DeliveryNote.customer_id==Customer.id).outerjoin(Order,DeliveryNote.order_id==Order.id).order_by(DeliveryNote.ddt_date.desc())).all()
-    return export_response("ddt", ["Numero DDT","Data","Cliente","Ordine","Riferimento ordine","Stato","Righe"], [
-        [d.ddt_number,d.ddt_date,c.name if c else "",o.order_number if o else "",d.order_reference or "",d.status,len(d.lines)] for d,c,o in rows
-    ], format)
+def export_ddts(
+    format: str = Query("xlsx", pattern="^(csv|xlsx)$"),
+    db: Session = Depends(get_db),
+):
+    line_counts = (
+        select(
+            DeliveryNoteLine.ddt_id.label("ddt_id"),
+            func.count(DeliveryNoteLine.id).label("line_count"),
+        )
+        .group_by(DeliveryNoteLine.ddt_id)
+        .subquery()
+    )
+
+    rows = db.execute(
+        select(
+            DeliveryNote,
+            Customer,
+            Order,
+            func.coalesce(line_counts.c.line_count, 0).label("line_count"),
+        )
+        .outerjoin(
+            Customer,
+            DeliveryNote.customer_id == Customer.id,
+        )
+        .outerjoin(
+            Order,
+            DeliveryNote.order_id == Order.id,
+        )
+        .outerjoin(
+            line_counts,
+            line_counts.c.ddt_id == DeliveryNote.id,
+        )
+        .order_by(DeliveryNote.ddt_date.desc())
+    ).all()
+
+    return export_response(
+        "ddt",
+        [
+            "Numero DDT",
+            "Data",
+            "Cliente",
+            "Ordine",
+            "Riferimento ordine",
+            "Stato",
+            "Righe",
+        ],
+        [
+            [
+                d.ddt_number,
+                d.ddt_date,
+                c.name if c else "",
+                o.order_number if o else "",
+                d.order_reference or "",
+                d.status,
+                line_count,
+            ]
+            for d, c, o, line_count in rows
+        ],
+        format,
+    )
 
 
 @router.get("/exports/orders")
@@ -1623,35 +2217,126 @@ def restore_order_preview(order_id: int, db: Session = Depends(get_db)):
 @router.post("/orders/{order_id}/restore")
 def restore_order(order_id: int, db: Session = Depends(get_db)):
     order = db.get(Order, order_id)
-    if not order: raise HTTPException(404, "Ordine non trovato")
+    if not order:
+        raise HTTPException(404, "Ordine non trovato")
+
     with tempfile.TemporaryDirectory() as tmp:
         path = _original_xml_path(order, tmp)
-        if not path: raise HTTPException(404, "XML originale non disponibile nell'archivio documenti")
+        if not path:
+            raise HTTPException(
+                404,
+                "XML originale non disponibile nell'archivio documenti",
+            )
         parsed = parse_peppol_order(path)
+
     vat_key = normalize_vat_number(parsed.customer.vat_number)
-    customer = None
-    if vat_key:
-        customer = next((candidate for candidate in db.scalars(select(Customer)).all() if normalize_vat_number(candidate.vat_number) == vat_key), None)
+    customers = db.scalars(select(Customer)).all()
+
+    customer = next(
+        (
+            candidate
+            for candidate in customers
+            if vat_key
+            and normalize_vat_number(candidate.vat_number) == vat_key
+        ),
+        None,
+    )
+
     if customer is None:
-        customer = Customer(name=normalize_customer_name(parsed.customer.name), vat_number=parsed.customer.vat_number.strip().upper(), peppol_endpoint=parsed.customer.peppol_endpoint)
-        db.add(customer); db.flush()
-    order.order_number = parsed.order_number; order.order_date = parsed.order_date; order.customer_id = customer.id; order.currency = parsed.currency
-    order.total_net = parsed.total_net; order.total_vat = parsed.total_vat; order.total_gross = parsed.total_gross
-    for line in list(order.lines): db.delete(line)
+        customer = Customer(
+            name=normalize_customer_name(parsed.customer.name),
+            vat_number=parsed.customer.vat_number.strip().upper(),
+            peppol_endpoint=parsed.customer.peppol_endpoint,
+        )
+        db.add(customer)
+        db.flush()
+
+    order.order_number = parsed.order_number
+    order.order_date = parsed.order_date
+    order.customer_id = customer.id
+    order.currency = parsed.currency
+    order.total_net = parsed.total_net
+    order.total_vat = parsed.total_vat
+    order.total_gross = parsed.total_gross
+
+    for line in list(order.lines):
+        db.delete(line)
+
     db.flush()
+
+    normalized_codes = {
+        normalize_product_code(line.supplier_product_code)
+        for line in parsed.lines
+    }
+
+    products = (
+        db.scalars(
+            select(Product)
+            .where(_normalized_product_expr().in_(normalized_codes))
+            .order_by(Product.id)
+        ).all()
+        if normalized_codes
+        else []
+    )
+
+    product_by_code = {}
+    for product in products:
+        product_by_code.setdefault(
+            normalize_product_code(product.supplier_product_code),
+            product,
+        )
+
+    # Crea in blocco i prodotti mancanti.
+    for parsed_line in parsed.lines:
+        normalized = normalize_product_code(
+            parsed_line.supplier_product_code
+        )
+
+        if normalized not in product_by_code:
+            product = Product(
+                supplier_product_code=parsed_line.supplier_product_code,
+                description=parsed_line.description,
+            )
+            db.add(product)
+            product_by_code[normalized] = product
+
+    db.flush()
+
+    new_order_lines = []
+
     for line in parsed.lines:
         normalized = normalize_product_code(line.supplier_product_code)
-        product = db.scalar(select(Product).where(_normalized_product_expr() == normalized))
-        if product is None:
-            product = Product(supplier_product_code=line.supplier_product_code, description=line.description); db.add(product); db.flush()
+        product = product_by_code[normalized]
         product.description = line.description
-        db.add(OrderLine(order_id=order.id, product_id=product.id, line_number=line.line_number, description_snapshot=line.description,
-                         quantity=line.quantity, unit_code=normalize_unit_code(line.unit_code), unit_price=line.unit_price,
-                         line_net=line.line_net, vat_category=line.vat_category, vat_rate=line.vat_rate, line_vat=line.line_vat, line_gross=line.line_gross))
+
+        new_order_lines.append(
+            OrderLine(
+                order_id=order.id,
+                product_id=product.id,
+                line_number=line.line_number,
+                description_snapshot=line.description,
+                quantity=line.quantity,
+                unit_code=normalize_unit_code(line.unit_code),
+                unit_price=line.unit_price,
+                line_net=line.line_net,
+                vat_category=line.vat_category,
+                vat_rate=line.vat_rate,
+                line_vat=line.line_vat,
+                line_gross=line.line_gross,
+            )
+        )
+
+    db.add_all(new_order_lines)
     db.commit()
+
     refresh_order_delivery(db, order.id)
     db.commit()
-    return {"status":"RESTORED", "order_id": order.id, "order_number": order.order_number}
+
+    return {
+        "status": "RESTORED",
+        "order_id": order.id,
+        "order_number": order.order_number,
+    }
 
 
 @router.get("/search")
@@ -1666,9 +2351,24 @@ def global_search(q: str = Query(..., min_length=2), limit: int = Query(8, ge=1,
 
 
 def _period_metrics(db: Session, start: date, end: date):
-    orders = db.scalars(select(Order).where(Order.order_date >= start, Order.order_date <= end)).all()
-    return {"net": float(sum((o.total_net for o in orders), Decimal("0"))), "gross": float(sum((o.total_gross for o in orders), Decimal("0"))),
-            "orders": len(orders), "customers": len({o.customer_id for o in orders})}
+    row = db.execute(
+        select(
+            func.coalesce(func.sum(Order.total_net), 0).label("net"),
+            func.coalesce(func.sum(Order.total_gross), 0).label("gross"),
+            func.count(Order.id).label("orders"),
+            func.count(func.distinct(Order.customer_id)).label("customers"),
+        ).where(
+            Order.order_date >= start,
+            Order.order_date <= end,
+        )
+    ).one()
+
+    return {
+        "net": float(row.net),
+        "gross": float(row.gross),
+        "orders": row.orders,
+        "customers": row.customers,
+    }
 
 
 def _pct_change(current: float, previous: float):
@@ -1679,26 +2379,96 @@ def _pct_change(current: float, previous: float):
 
 @router.get("/dashboard/delivery-summary")
 def dashboard_delivery_summary(db: Session = Depends(get_db)):
-    orders = db.scalars(select(Order)).all()
+    # Quantità consegnate dai DDT, aggregate per riga ordine.
+    delivered_by_line = (
+        select(
+            DeliveryNoteLine.order_line_id.label("order_line_id"),
+            func.coalesce(
+                func.sum(DeliveryNoteLine.quantity), 0
+            ).label("ddt_delivered"),
+        )
+        .where(DeliveryNoteLine.is_gift.is_(False))
+        .group_by(DeliveryNoteLine.order_line_id)
+        .subquery()
+    )
+
+    # Rispetta la precedenza della quantità manuale rispetto ai DDT.
+    effective_delivered = case(
+        (
+            OrderLine.manual_delivered_quantity.is_not(None),
+            OrderLine.manual_delivered_quantity,
+        ),
+        else_=func.coalesce(delivered_by_line.c.ddt_delivered, 0),
+    )
+
+    # Calcola i totali per tutti gli ordini con un'unica query.
+    rows = db.execute(
+        select(
+            Order.id,
+            func.coalesce(
+                func.sum(OrderLine.quantity), 0
+            ).label("total_ordered"),
+            func.coalesce(
+                func.sum(effective_delivered), 0
+            ).label("total_delivered"),
+            func.coalesce(
+                func.max(
+                    case(
+                        (
+                            effective_delivered > OrderLine.quantity,
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("has_overdelivery"),
+        )
+        .select_from(Order)
+        .outerjoin(OrderLine, OrderLine.order_id == Order.id)
+        .outerjoin(
+            delivered_by_line,
+            delivered_by_line.c.order_line_id == OrderLine.id,
+        )
+        .group_by(Order.id)
+    ).all()
+
     open_orders = 0
     partial = 0
     complete = 0
     over = 0
     residual = Decimal("0")
-    for order in orders:
-        summary = _delivery_summary_for_order(db, order.id)
-        if summary["status"] == "NON_CONSEGNATO":
-            open_orders += 1
-        elif summary["status"] == "PARZIALMENTE_CONSEGNATO":
-            partial += 1
-        elif summary["status"] == "COMPLETAMENTE_CONSEGNATO":
-            complete += 1
-        elif summary["status"] == "SOVRACONSEGNATO":
+
+    for row in rows:
+        total_ordered = Decimal(row.total_ordered or 0)
+        total_delivered = Decimal(row.total_delivered or 0)
+
+        if row.has_overdelivery:
             over += 1
-        residual += summary["residual_quantity"]
-    ddt_count = db.scalar(select(func.count(DeliveryNote.id))) or 0
-    return {"open_orders":open_orders,"partial_orders":partial,"complete_orders":complete,"over_orders":over,
-            "residual_quantity":residual,"ddt_count":ddt_count}
+        elif total_delivered >= total_ordered and total_ordered > 0:
+            complete += 1
+        elif total_delivered > 0:
+            partial += 1
+        else:
+            open_orders += 1
+
+        residual += max(
+            Decimal("0"),
+            total_ordered - total_delivered,
+        )
+
+    ddt_count = db.scalar(
+        select(func.count(DeliveryNote.id))
+    ) or 0
+
+    return {
+        "open_orders": open_orders,
+        "partial_orders": partial,
+        "complete_orders": complete,
+        "over_orders": over,
+        "residual_quantity": residual,
+        "ddt_count": ddt_count,
+    }
 
 
 @router.get("/analytics/period-comparison")

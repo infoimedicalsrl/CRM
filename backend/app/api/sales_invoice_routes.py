@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 import hashlib
@@ -14,7 +15,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from pypdf import PdfReader
 from openpyxl import load_workbook
 
@@ -148,14 +149,74 @@ def serialize(invoice: SalesInvoice, linked_movements: list[BankMovement] | None
 
 
 @router.get("")
-def list_sales_invoices(search: Optional[str] = None, status: Optional[str] = None, db: Session = Depends(get_db)):
+def list_sales_invoices(
+    search: Optional[str] = None,
+    status: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
     q = select(SalesInvoice)
+
     if search:
         term = f"%{search.strip()}%"
-        q = q.where(or_(SalesInvoice.invoice_number.ilike(term), SalesInvoice.customer_name.ilike(term), SalesInvoice.customer_vat.ilike(term)))
-    if status: q = q.where(SalesInvoice.status == status)
-    rows = list(db.scalars(q.order_by(SalesInvoice.issue_date.desc(), SalesInvoice.id.desc())).all())
-    return [serialize(x, list(db.scalars(select(BankMovement).where(BankMovement.linked_sales_invoice_id == x.id)).all()), list(db.scalars(select(CustomerStatementRow).where(CustomerStatementRow.invoice_id == x.id).order_by(CustomerStatementRow.row_date.desc())).all())) for x in rows]
+        q = q.where(
+            or_(
+                SalesInvoice.invoice_number.ilike(term),
+                SalesInvoice.customer_name.ilike(term),
+                SalesInvoice.customer_vat.ilike(term),
+            )
+        )
+
+    if status:
+        q = q.where(SalesInvoice.status == status)
+
+    rows = list(
+        db.scalars(
+            q.order_by(
+                SalesInvoice.issue_date.desc(),
+                SalesInvoice.id.desc(),
+            )
+        ).all()
+    )
+
+    if not rows:
+        return []
+
+    invoice_ids = [invoice.id for invoice in rows]
+
+    # Carica tutti i movimenti bancari in un'unica interrogazione.
+    movements = db.scalars(
+        select(BankMovement)
+        .where(BankMovement.linked_sales_invoice_id.in_(invoice_ids))
+        .order_by(BankMovement.booking_date.desc())
+    ).all()
+
+    movements_by_invoice = {}
+    for movement in movements:
+        movements_by_invoice.setdefault(
+            movement.linked_sales_invoice_id, []
+        ).append(movement)
+
+    # Carica tutte le righe degli estratti conto in un'unica interrogazione.
+    statement_rows = db.scalars(
+        select(CustomerStatementRow)
+        .where(CustomerStatementRow.invoice_id.in_(invoice_ids))
+        .order_by(CustomerStatementRow.row_date.desc())
+    ).all()
+
+    statements_by_invoice = {}
+    for statement in statement_rows:
+        statements_by_invoice.setdefault(
+            statement.invoice_id, []
+        ).append(statement)
+
+    return [
+        serialize(
+            invoice,
+            movements_by_invoice.get(invoice.id, []),
+            statements_by_invoice.get(invoice.id, []),
+        )
+        for invoice in rows
+    ]
 
 
 class SalesInvoiceUpdate(BaseModel):
@@ -175,20 +236,64 @@ def get_sales_invoice(invoice_id: int, db: Session = Depends(get_db)):
     invoice = db.get(SalesInvoice, invoice_id)
     if not invoice:
         raise HTTPException(404, "Fattura non trovata.")
-    movements = list(db.scalars(select(BankMovement).where(BankMovement.linked_sales_invoice_id == invoice_id).order_by(BankMovement.booking_date.desc())).all())
-    statement_rows = list(db.scalars(select(CustomerStatementRow).where(CustomerStatementRow.invoice_id == invoice_id).order_by(CustomerStatementRow.row_date.desc())).all())
+
+    movements = list(
+        db.scalars(
+            select(BankMovement)
+            .where(BankMovement.linked_sales_invoice_id == invoice_id)
+            .order_by(BankMovement.booking_date.desc())
+        ).all()
+    )
+    statement_rows = list(
+        db.scalars(
+            select(CustomerStatementRow)
+            .where(CustomerStatementRow.invoice_id == invoice_id)
+            .order_by(CustomerStatementRow.row_date.desc())
+        ).all()
+    )
+
     result = serialize(invoice, movements, statement_rows)
     customer = None
+
     if invoice.customer_vat:
         vat = invoice.customer_vat.replace("IT", "").replace(" ", "")
-        customer = db.scalar(select(Customer).where(Customer.vat_number.ilike(f"%{vat}%"))) if vat else None
+        customer = db.scalar(
+            select(Customer).where(Customer.vat_number.ilike(f"%{vat}%"))
+        ) if vat else None
+
     if customer is None:
-        customer = db.scalar(select(Customer).where(Customer.name.ilike(invoice.customer_name.strip())))
+        customer = db.scalar(
+            select(Customer).where(
+                Customer.name.ilike(invoice.customer_name.strip())
+            )
+        )
+
     ddt_rows = []
     if customer:
-        ddt_rows = db.scalars(select(DeliveryNote).where(DeliveryNote.customer_id == customer.id).order_by(DeliveryNote.ddt_date.desc()).limit(100)).all()
-    result["linked_ddts"] = [{"id": d.id, "ddt_number": d.ddt_number, "ddt_date": d.ddt_date.isoformat(), "source_filename": d.source_filename, "status": d.status, "order_reference": d.order_reference, "order_number": d.order.order_number if d.order else None} for d in ddt_rows]
-    result["source_document_available"] = bool(invoice.source_filename and invoice.source_filename != "Inserimento manuale")
+        ddt_rows = db.scalars(
+            select(DeliveryNote)
+            .options(joinedload(DeliveryNote.order))
+            .where(DeliveryNote.customer_id == customer.id)
+            .order_by(DeliveryNote.ddt_date.desc())
+            .limit(100)
+        ).all()
+
+    result["linked_ddts"] = [
+        {
+            "id": d.id,
+            "ddt_number": d.ddt_number,
+            "ddt_date": d.ddt_date.isoformat(),
+            "source_filename": d.source_filename,
+            "status": d.status,
+            "order_reference": d.order_reference,
+            "order_number": d.order.order_number if d.order else None,
+        }
+        for d in ddt_rows
+    ]
+    result["source_document_available"] = bool(
+        invoice.source_filename
+        and invoice.source_filename != "Inserimento manuale"
+    )
     return result
 
 

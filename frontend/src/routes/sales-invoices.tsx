@@ -1,4 +1,3 @@
-
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
@@ -14,7 +13,7 @@ import {
   Plus,
   ArrowUp,
   ArrowDown,
-  Eye,
+  Download,
   ReceiptText,
   Wallet,
   Clock3,
@@ -72,7 +71,7 @@ type Candidate = Movement & {
   counterparty_match: boolean;
 };
 
-type StatusFilter = "all" | "sent" | "paid" | "unreconciled";
+type StatusFilter = "all" | "sent" | "paid" | "expired";
 
 const eur = (value: number) =>
   new Intl.NumberFormat("it-IT", {
@@ -117,20 +116,18 @@ function getStatusLabel(status: string) {
   );
 }
 
+
 function getStatusStyle(status: string) {
   if (status === "INCASSATA") {
-    return "border-[#99EFE5] bg-[#99EFE5]/40 text-[#006A63]";
+    return "bg-[#99EFE5] text-[#00201D]";
   }
 
   if (status === "INCASSO_PARZIALE") {
-    return "border-amber-200 bg-amber-50 text-amber-800";
+    return "bg-[#FFDCC3] text-[#2F1500]";
   }
 
-  if (
-    status === "SCADUTA" ||
-    status === "ERRORE"
-  ) {
-    return "border-red-200 bg-red-50 text-red-700";
+  if (status === "SCADUTA" || status === "ERRORE") {
+    return "bg-[#FFDAD6] text-[#93000A]";
   }
 
   if (
@@ -139,11 +136,12 @@ function getStatusStyle(status: string) {
     status === "TRASMESSA" ||
     status === "CONSEGNATA"
   ) {
-    return "border-blue-200 bg-blue-50 text-[#0037B0]";
+    return "bg-[#DCE1FF] text-[#001551]";
   }
 
-  return "border-[#D0D5E2] bg-[#F0F3FF] text-[#434655]";
+  return "bg-[#F0F3FF] text-[#434655]";
 }
+
 
 function isSent(status: string) {
   return [
@@ -200,6 +198,7 @@ function SalesInvoicesPage() {
   const [error, setError] = useState("");
 
   const [selected, setSelected] = useState<number | null>(null);
+  const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<number[]>([]);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [linking, setLinking] = useState<number | null>(null);
 
@@ -296,10 +295,7 @@ function SalesInvoicesPage() {
         return false;
       }
 
-      if (
-        statusFilter === "unreconciled" &&
-        row.linked_movements.length > 0
-      ) {
+      if (statusFilter === "expired" && row.status !== "SCADUTA") {
         return false;
       }
 
@@ -341,14 +337,15 @@ function SalesInvoicesPage() {
     (sum, row) => sum + row.gross_amount,
     0,
   );
-
-  const paidInvoices = rows.filter(
+    const paidInvoices = rows.filter(
     (row) => row.status === "INCASSATA",
   );
 
   const unpaidInvoices = rows.filter(
     (row) => row.status !== "INCASSATA",
   );
+
+  const overdueInvoices = rows.filter((row) => row.status === "SCADUTA");
 
   const paidTotal = paidInvoices.reduce(
     (sum, row) => sum + row.gross_amount,
@@ -595,21 +592,98 @@ function SalesInvoicesPage() {
     );
   }
 
+  const allVisibleSelected = paginatedRows.length > 0 && paginatedRows.every((row) => selectedInvoiceIds.includes(row.id));
+
+  function toggleInvoiceSelection(invoiceId: number) {
+    setSelectedInvoiceIds((current) =>
+      current.includes(invoiceId)
+        ? current.filter((id) => id !== invoiceId)
+        : [...current, invoiceId],
+    );
+  }
+
+  function togglePageSelection() {
+    const pageIds = paginatedRows.map((row) => row.id);
+
+    setSelectedInvoiceIds((current) =>
+      allVisibleSelected
+        ? current.filter((id) => !pageIds.includes(id))
+        : Array.from(new Set([...current, ...pageIds])),
+    );
+  }
+
+  function exportInvoices() {
+    const headers = [
+      "Numero fattura",
+      "Data",
+      "Cliente",
+      "Partita IVA",
+      "Riferimento ordine/DDT",
+      "Imponibile",
+      "IVA",
+      "Totale",
+      "Stato",
+    ];
+
+    const csvRows = sortedRows.map((invoice) => [
+      invoice.invoice_number,
+      invoice.issue_date,
+      invoice.customer_name,
+      invoice.customer_vat ?? "",
+      invoice.statement_reconciliations?.[0]?.document_number ?? "",
+      invoice.net_amount,
+      invoice.vat_amount,
+      invoice.gross_amount,
+      getStatusLabel(invoice.status),
+    ]);
+
+    const csv = [headers, ...csvRows]
+      .map((row) =>
+        row
+          .map(
+            (value) =>
+              `"${String(value ?? "").replaceAll('"', '""')}"`,
+          )
+          .join(";"),
+      )
+      .join("\r\n");
+
+    const blob = new Blob(["\uFEFF", csv], {
+      type: "text/csv;charset=utf-8;",
+    });
+
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "fatture-vendita.csv";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
+
   const statusCounts = {
     all: rows.length,
     sent: rows.filter((row) => isSent(row.status)).length,
     paid: paidInvoices.length,
-    unreconciled: rows.filter(
-      (row) => row.linked_movements.length === 0,
-    ).length,
+    expired: overdueInvoices.length,
   };
 
   return (
     <main className="mx-auto w-full max-w-[1600px] space-y-6 p-4 text-[#121C2C] md:p-6">
-      <PageHeader
-        title="Fatture vendita"
-        description="Gestisci le fatture emesse, consulta gli importi e monitora gli incassi."
-      />
+      <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+        <PageHeader
+          title="Fatture vendita"
+          description="Emetti, trasmetti al Sistema di Interscambio (SDI) e monitora gli incassi delle fatture."
+        />
+
+        <button
+          type="button"
+          onClick={exportInvoices}
+          className="inline-flex h-10 items-center justify-center gap-2 self-start rounded-md border border-[#D0D5E2] bg-white px-4 text-sm font-semibold text-[#121C2C] transition hover:bg-[#F0F3FF]"
+        >
+          <Download className="size-4" />
+          Esporta
+        </button>
+      </div>
 
       {/* Intestazione e azioni */}
       <section className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
@@ -679,77 +753,77 @@ function SalesInvoicesPage() {
           {error}
         </div>
       )}
-
-      {/* Indicatori economici */}
+            {/* Indicatori economici */}
       <section className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <article className="flex flex-col justify-between gap-4 rounded-md border border-[#D0D5E2] bg-white p-5">
+        <article className="flex flex-col justify-between gap-4 rounded-xl border border-[#D0D5E2] bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-semibold text-[#2151DA]">
               Fatturato emesso
             </span>
             <ReceiptText className="size-5 text-[#2151DA]" />
           </div>
-
           <div>
             <p className="text-2xl font-semibold tabular-nums">
               {eur(totalGross)}
             </p>
             <p className="mt-2 text-xs text-[#747686]">
-              {rows.length} fatture nell'archivio visualizzato
+              {rows.length} fatture nel periodo attivo
             </p>
           </div>
         </article>
 
-        <article className="flex flex-col justify-between gap-4 rounded-md border border-[#D0D5E2] bg-white p-5">
+        <article className="flex flex-col justify-between gap-4 rounded-xl border border-[#D0D5E2] bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-semibold text-[#D97707]">
               Da incassare
             </span>
             <Clock3 className="size-5 text-[#D97707]" />
           </div>
-
           <div>
             <p className="text-2xl font-semibold tabular-nums">
               {eur(outstandingTotal)}
             </p>
             <p className="mt-2 text-xs text-[#747686]">
-              {unpaidInvoices.length} fatture non completamente incassate
+              {unpaidInvoices.length} fatture
             </p>
           </div>
         </article>
 
-        <article className="flex flex-col justify-between gap-4 rounded-md border border-[#D0D5E2] bg-white p-5">
+        <article className="flex flex-col justify-between gap-4 rounded-xl border border-[#D0D5E2] bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-semibold text-[#006A63]">
               Incassate
             </span>
             <Wallet className="size-5 text-[#006A63]" />
           </div>
-
           <div>
             <p className="text-2xl font-semibold tabular-nums">
               {eur(paidTotal)}
             </p>
             <p className="mt-2 text-xs text-[#747686]">
-              {paidInvoices.length} fatture con stato incassato
+              {paidInvoices.length} fatture saldate
             </p>
           </div>
         </article>
 
-        <article className="flex flex-col justify-between gap-4 rounded-md border border-[#D0D5E2] bg-white p-5">
+        <article className="flex flex-col justify-between gap-4 rounded-xl border border-[#D0D5E2] bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-semibold text-[#434655]">
-              Da riconciliare
+            <span className="text-sm font-semibold text-red-600">
+              Scadute
             </span>
-            <Link2 className="size-5 text-[#434655]" />
+            <Clock3 className="size-5 text-red-600" />
           </div>
-
           <div>
             <p className="text-2xl font-semibold tabular-nums">
-              {statusCounts.unreconciled}
+              {eur(
+                overdueInvoices.reduce(
+                  (sum, row) => sum + getOutstandingAmount(row),
+                  0,
+                ),
+              )}
             </p>
             <p className="mt-2 text-xs text-[#747686]">
-              Fatture senza movimenti bancari collegati
+              {overdueInvoices.length} fatture scadute
             </p>
           </div>
         </article>
@@ -770,7 +844,7 @@ function SalesInvoicesPage() {
                   ["all", "Tutte"],
                   ["sent", "Inviate SDI"],
                   ["paid", "Incassate"],
-                  ["unreconciled", "Da riconciliare"],
+                  ["expired", "Scadute"],
                 ] as [StatusFilter, string][]
               ).map(([key, label]) => {
                 const active = statusFilter === key;
@@ -873,207 +947,219 @@ function SalesInvoicesPage() {
         </div>
 
         {/* Tabella fatture */}
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[1050px] text-left text-sm">
-            <thead className="border-b border-[#D0D5E2] bg-[#F0F3FF]">
-              <tr>
-                <th className="px-4 py-3">
-                  {sortHeader("invoice_number", "Numero fattura")}
-                </th>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D0D5E2] px-4 py-3">
+          <span className="text-xs font-medium text-[#747686]">
+            {selectedInvoiceIds.length === 0
+              ? "Nessuna fattura selezionata"
+              : `${selectedInvoiceIds.length} fatture selezionate`}
+          </span>
 
-                <th className="px-3 py-3">
-                  {sortHeader("issue_date", "Data")}
-                </th>
+          {selectedInvoiceIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedInvoiceIds([])}
+              className="text-xs font-semibold text-[#0037B0] hover:underline"
+            >
+              Annulla selezione
+            </button>
+          )}
+        </div>
 
-                <th className="px-3 py-3">
-                  {sortHeader("customer_name", "Cliente")}
-                </th>
+         
+          
+            
+          <div className="w-full overflow-x-auto">
+            <table className="w-full border-collapse text-left">
+              <thead className="border-b border-[#D0D5E2] bg-[#F0F3FF]">
+                <tr>
+                  <th className="w-10 py-3 pl-4 pr-2">
+                    <input
+                      type="checkbox"
+                      aria-label="Seleziona tutte le fatture della pagina"
+                      checked={allVisibleSelected}
+                      onChange={togglePageSelection}
+                      className="size-4 rounded border-[#747686] text-[#0037B0] focus:ring-[#0037B0]"
+                    />
+                  </th>
 
-                <th className="px-3 py-3">
-                  Riferimento documento
-                </th>
+                  <th className="whitespace-nowrap px-2.5 py-3 text-[#434655]">
+                    {sortHeader("invoice_number", "Numero fattura")}
+                  </th>
 
-                <th className="px-3 py-3 text-right">
-                  {sortHeader("gross_amount", "Totale")}
-                </th>
+                  <th className="whitespace-nowrap px-2.5 py-3 text-[#434655]">
+                    {sortHeader("issue_date", "Data")}
+                  </th>
 
-                <th className="px-3 py-3">
-                  {sortHeader("status", "Stato")}
-                </th>
+                  <th className="whitespace-nowrap px-2.5 py-3 text-[#434655]">
+                    {sortHeader("customer_name", "Cliente")}
+                  </th>
 
-                <th className="px-4 py-3 text-right">
-                  Azioni
-                </th>
-              </tr>
-            </thead>
+                  <th className="whitespace-nowrap px-2.5 py-3 text-[#434655]">
+                    Rif. Ordine / DDT
+                  </th>
 
-            <tbody>
-              {paginatedRows.map((invoice) => {
-                const linked =
-                  invoice.linked_movements.length > 0;
+                  <th className="whitespace-nowrap px-2.5 py-3 text-right text-[#434655]">
+                    {sortHeader("gross_amount", "Totale")}
+                  </th>
 
-                const statementReference =
-                  invoice.statement_reconciliations?.[0]
-                    ?.document_number;
+                  <th className="whitespace-nowrap px-2.5 py-3 text-[#434655]">
+                    {sortHeader("status", "Stato SDI / Incasso")}
+                  </th>
 
-                return (
-                  <tr
-                    key={invoice.id}
-                    className="border-b border-[#E7EAF1] transition hover:bg-[#F4F6FB]/80"
-                  >
-                    <td className="px-4 py-3.5">
-                      <span className="font-mono text-xs font-semibold text-[#121C2C]">
-                        {invoice.invoice_number}
-                      </span>
-                    </td>
+                  <th className="whitespace-nowrap py-3 pl-2.5 pr-4 text-right text-[#434655]">
+                    Azioni
+                  </th>
+                </tr>
+              </thead>
 
-                    <td className="whitespace-nowrap px-3 py-3.5 text-[#434655]">
-                      {formatDate(invoice.issue_date)}
-                    </td>
+              <tbody className="divide-y divide-[#D0D5E2]">
+                {paginatedRows.map((invoice) => {
+                  const linked = invoice.linked_movements.length > 0;
+                  const statementReference =
+                    invoice.statement_reconciliations?.[0]?.document_number;
 
-                    <td className="max-w-[260px] px-3 py-3.5">
-                      <p className="truncate font-medium text-[#121C2C]">
-                        {invoice.customer_name}
-                      </p>
-
-                      {invoice.customer_vat && (
-                        <p className="mt-1 text-xs text-[#747686]">
-                          P.IVA {invoice.customer_vat}
-                        </p>
-                      )}
-                    </td>
-
-                    <td className="px-3 py-3.5">
-                      {statementReference ? (
-                        <span className="font-mono text-xs text-[#434655]">
-                          {statementReference}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-[#747686]">
-                          —
-                        </span>
-                      )}
-                    </td>
-
-                    <td className="whitespace-nowrap px-3 py-3.5 text-right font-semibold tabular-nums">
-                      {eur(invoice.gross_amount)}
-                    </td>
-
-                    <td className="px-3 py-3.5">
-                      <span
-                        className={`inline-flex whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-semibold ${getStatusStyle(
-                          invoice.status,
-                        )}`}
+                  return (
+                    <tr
+                      key={invoice.id}
+                      onClick={() =>
+                        navigate({
+                          to: "/sales-invoices/$id",
+                          params: { id: String(invoice.id) },
+                        })
+                      }
+                      className="cursor-pointer transition-colors duration-150 hover:bg-[#F0F3FF]"
+                    >
+                      <td
+                        className="py-3.5 pl-4 pr-2"
+                        onClick={(event) => event.stopPropagation()}
                       >
-                        {getStatusLabel(invoice.status)}
-                      </span>
-                    </td>
+                        <input
+                          type="checkbox"
+                          aria-label={`Seleziona fattura ${invoice.invoice_number}`}
+                          checked={selectedInvoiceIds.includes(invoice.id)}
+                          onChange={() => toggleInvoiceSelection(invoice.id)}
+                          className="size-4 rounded border-[#747686] text-[#0037B0] focus:ring-[#0037B0]"
+                        />
+                      </td>
 
-                    <td className="px-4 py-3.5">
-                      <div className="flex items-center justify-end gap-1">
-                        <button
-                          type="button"
-                          title="Apri dettaglio fattura"
-                          aria-label={`Apri fattura ${invoice.invoice_number}`}
-                          onClick={() =>
-                            navigate({
-                              to: "/sales-invoices/$id",
-                              params: { id: String(invoice.id) },
-                            })
-                          }
-                          className="inline-flex size-8 items-center justify-center rounded text-[#0037B0] transition hover:bg-[#DCE1FF]"
+                      <td className="whitespace-nowrap px-2.5 py-3.5">
+                        <span className="font-mono text-sm text-[#121C2C]">
+                          {invoice.invoice_number}
+                        </span>
+                      </td>
+
+                      <td className="whitespace-nowrap px-2.5 py-3.5">
+                        <span className="text-sm tabular-nums text-[#434655]">
+                          {formatDate(invoice.issue_date)}
+                        </span>
+                      </td>
+
+                      <td className="px-2.5 py-3.5">
+                        <span className="text-sm text-[#121C2C]">
+                          {invoice.customer_name}
+                        </span>
+                      </td>
+
+                      <td className="whitespace-nowrap px-2.5 py-3.5">
+                        <span className="font-mono text-sm text-[#434655]">
+                          {statementReference || "—"}
+                        </span>
+                      </td>
+
+                      <td className="whitespace-nowrap px-2.5 py-3.5 text-right">
+                        <span className="text-base font-semibold tabular-nums text-[#121C2C]">
+                          {eur(invoice.gross_amount)}
+                        </span>
+                      </td>
+
+                      <td className="whitespace-nowrap px-2.5 py-3.5">
+                        <span
+                          role="status"
+                          className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${getStatusStyle(invoice.status)}`}
                         >
-                          <Eye className="size-4" />
-                        </button>
+                          {getStatusLabel(invoice.status)}
+                        </span>
+                      </td>
 
-                        {!linked && (
-                          <button
-                            type="button"
-                            title="Trova incassi da collegare"
-                            aria-label={`Riconcilia fattura ${invoice.invoice_number}`}
-                            onClick={() =>
-                              setSelected(
-                                selected === invoice.id
-                                  ? null
-                                  : invoice.id,
-                              )
-                            }
-                            className="inline-flex size-8 items-center justify-center rounded text-[#006A63] transition hover:bg-[#99EFE5]/40"
-                          >
-                            <Link2 className="size-4" />
-                          </button>
-                        )}
+                      <td
+                        className="py-3.5 pl-2.5 pr-4"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <div className="flex items-center justify-end gap-1">
+                          {!linked && (
+                            <button
+                              type="button"
+                              title="Trova incassi da collegare"
+                              aria-label={`Riconcilia fattura ${invoice.invoice_number}`}
+                              onClick={() =>
+                                setSelected(
+                                  selected === invoice.id ? null : invoice.id,
+                                )
+                              }
+                              className="inline-flex size-8 items-center justify-center rounded text-[#006A63] transition hover:bg-[#99EFE5]"
+                            >
+                              <Link2 className="size-5" />
+                            </button>
+                          )}
 
-                        {linked && (
-                          <div className="flex flex-col items-end gap-2">
-                            {invoice.linked_movements.map((movement) => (
+                          {linked &&
+                            invoice.linked_movements.map((movement) => (
                               <div
                                 key={movement.id}
-                                className="flex flex-wrap items-center justify-end gap-1"
+                                className="flex items-center gap-1"
                               >
-                                <span className="mr-1 text-xs text-[#006A63]">
-                                  {formatDate(movement.booking_date)} · {eur(movement.amount)}
-                                </span>
-
                                 <button
                                   type="button"
-                                  title="Modifica incasso"
+                                  title={`Modifica incasso del ${formatDate(movement.booking_date)} · ${eur(movement.amount)}`}
                                   aria-label="Modifica incasso"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    setEditMovement({ ...movement });
-                                  }}
+                                  onClick={() =>
+                                    setEditMovement({ ...movement })
+                                  }
                                   className="inline-flex size-8 items-center justify-center rounded text-[#0037B0] transition hover:bg-[#DCE1FF]"
                                 >
-                                  <PencilLine className="size-4" />
+                                  <PencilLine className="size-5" />
                                 </button>
 
                                 <button
                                   type="button"
-                                  title="Scollega incasso"
+                                  title={`Scollega incasso del ${formatDate(movement.booking_date)} · ${eur(movement.amount)}`}
                                   aria-label="Scollega incasso"
                                   disabled={busy}
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    void unlink(invoice.id, movement);
-                                  }}
-                                  className="inline-flex size-8 items-center justify-center rounded text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+                                  onClick={() =>
+                                    void unlink(invoice.id, movement)
+                                  }
+                                  className="inline-flex size-8 items-center justify-center rounded text-[#BA1A1A] transition hover:bg-[#FFDAD6] disabled:opacity-50"
                                 >
-                                  <Unlink className="size-4" />
+                                  <Unlink className="size-5" />
                                 </button>
                               </div>
                             ))}
-                          </div>
-                        )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+
+                {paginatedRows.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-14 text-center">
+                      <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
+                        <FileText className="size-9 text-[#A1ABC0]" />
+
+                        <p className="font-semibold text-[#121C2C]">
+                          Nessuna fattura trovata
+                        </p>
+
+                        <p className="text-sm text-[#747686]">
+                          Modifica i filtri di ricerca oppure importa una nuova fattura.
+                        </p>
                       </div>
                     </td>
                   </tr>
-                );
-              })}
-
-              {paginatedRows.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={7}
-                    className="px-4 py-14 text-center"
-                  >
-                    <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
-                      <FileText className="size-9 text-[#A1ABC0]" />
-
-                      <p className="font-semibold text-[#121C2C]">
-                        Nessuna fattura trovata
-                      </p>
-
-                      <p className="text-sm text-[#747686]">
-                        Modifica i filtri di ricerca oppure importa una nuova fattura.
-                      </p>
-                    </div>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+                )}
+              </tbody>
+            </table>
+          </div>
 
         {/* Paginazione */}
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[#D0D5E2] px-4 py-3">
@@ -1276,7 +1362,7 @@ function SalesInvoicesPage() {
 
             <form onSubmit={manualInvoice} className="space-y-5">
               <div className="grid gap-4 sm:grid-cols-2">
-                <label className="space-y-1.5 text-sm">
+                                <label className="space-y-1.5 text-sm">
                   <span className="font-medium">Numero fattura</span>
 
                   <input

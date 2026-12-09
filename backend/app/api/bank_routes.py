@@ -40,44 +40,104 @@ class MovementUpdate(BaseModel):
 def _normalize_counterparty(value: Optional[str]) -> str:
     return re.sub(r"[^a-z0-9]", "", (value or "").casefold())[:255]
 
+
 @router.post('/import')
-async def import_statement(file: UploadFile=File(...), db: Session=Depends(get_db)):
+async def import_statement(file: UploadFile = File(...), db: Session = Depends(get_db)):
     name = Path(file.filename or 'estratto.pdf').name
     data = await file.read()
-    if not data: raise HTTPException(400, 'Il file è vuoto.')
+
+    if not data:
+        raise HTTPException(400, 'Il file è vuoto.')
+
     suffix = Path(name).suffix.lower()
-    if suffix not in ('.pdf','.csv'): raise HTTPException(400, 'Formato non supportato: carica un PDF o CSV.')
+    if suffix not in ('.pdf', '.csv'):
+        raise HTTPException(400, 'Formato non supportato: carica un PDF o CSV.')
+
     parsed = None
+
     if suffix == '.pdf':
         try:
             with tempfile.NamedTemporaryFile(suffix='.pdf') as tmp:
-                tmp.write(data); tmp.flush(); parsed = parse_bper_pdf(tmp.name)
+                tmp.write(data)
+                tmp.flush()
+                parsed = parse_bper_pdf(tmp.name)
         except Exception as exc:
-            raise HTTPException(422, f'Impossibile leggere il PDF con testo selezionabile: {exc}')
+            raise HTTPException(
+                422,
+                f'Impossibile leggere il PDF con testo selezionabile: {exc}'
+            )
     else:
         try:
-            text=data.decode('utf-8-sig')
-            reader=csv.DictReader(io.StringIO(text), delimiter=';' if text.count(';')>text.count(',') else ',')
-            tx=[]
+            text = data.decode('utf-8-sig')
+            reader = csv.DictReader(
+                io.StringIO(text),
+                delimiter=';' if text.count(';') > text.count(',') else ','
+            )
+            tx = []
+
             for row in reader:
-                row={str(k or '').strip().casefold(): (v or '').strip() for k,v in row.items()}
-                dt=row.get('data contabile') or row.get('data') or row.get('booking_date')
-                if not dt: continue
-                try: booked=date.fromisoformat(dt) if '-' in dt else date(int(dt[6:10]),int(dt[3:5]),int(dt[:2]))
-                except Exception: continue
-                value=row.get('data valuta') or row.get('value_date') or dt
-                try: valdate=date.fromisoformat(value) if '-' in value else date(int(value[6:10]),int(value[3:5]),int(value[:2]))
-                except Exception: valdate=booked
+                row = {
+                    str(k or '').strip().casefold(): (v or '').strip()
+                    for k, v in row.items()
+                }
+
+                dt = (
+                    row.get('data contabile')
+                    or row.get('data')
+                    or row.get('booking_date')
+                )
+                if not dt:
+                    continue
+
+                try:
+                    booked = (
+                        date.fromisoformat(dt)
+                        if '-' in dt
+                        else date(int(dt[6:10]), int(dt[3:5]), int(dt[:2]))
+                    )
+                except Exception:
+                    continue
+
+                value = (
+                    row.get('data valuta')
+                    or row.get('value_date')
+                    or dt
+                )
+
+                try:
+                    valdate = (
+                        date.fromisoformat(value)
+                        if '-' in value
+                        else date(
+                            int(value[6:10]),
+                            int(value[3:5]),
+                            int(value[:2])
+                        )
+                    )
+                except Exception:
+                    valdate = booked
+
                 out_raw = row.get('uscite') or row.get('uscita') or ''
-                in_raw = row.get('ingresso') or row.get('entrate') or row.get('entrata') or ''
+                in_raw = (
+                    row.get('ingresso')
+                    or row.get('entrate')
+                    or row.get('entrata')
+                    or ''
+                )
+
                 if out_raw or in_raw:
-                    # In un CSV BPER le due colonne hanno priorità assoluta:
-                    # USCITE -> importo negativo; INGRESSO/ENTRATE -> positivo.
-                    out_value = abs(money(out_raw)) if out_raw else Decimal('0.00')
-                    in_value = abs(money(in_raw)) if in_raw else Decimal('0.00')
+                    out_value = (
+                        abs(money(out_raw))
+                        if out_raw else Decimal('0.00')
+                    )
+                    in_value = (
+                        abs(money(in_raw))
+                        if in_raw else Decimal('0.00')
+                    )
+
                     if out_value and in_value:
-                        # Riga ambigua: non scegliere arbitrariamente una colonna.
                         continue
+
                     if out_value:
                         amount, direction = -out_value, 'uscita'
                     elif in_value:
@@ -85,61 +145,164 @@ async def import_statement(file: UploadFile=File(...), db: Session=Depends(get_d
                     else:
                         continue
                 else:
-                    raw=row.get('importo') or row.get('amount')
-                    if not raw: continue
-                    amount=money(raw)
-                    direction='entrata' if amount>0 else 'uscita' if amount<0 else ''
-                    if not direction: continue
-                tx.append({'booking_date':booked,'value_date':valdate,'amount':amount,'direction':direction,'description':row.get('descrizione') or row.get('causale') or row.get('description') or '', 'counterparty':row.get('intestatario') or row.get('controparte'),'counterparty_iban':row.get('iban controparte') or row.get('iban'),'balance_after':None,'category':row.get('categoria')})
-            parsed={'transactions':tx,'opening_balance':None,'closing_balance':None,'warnings':['CSV importato con mappatura delle intestazioni più comuni. Controllare i dati.']}
-        except Exception as exc: raise HTTPException(422, f'CSV non leggibile: {exc}')
-    txs=parsed['transactions']
+                    raw = row.get('importo') or row.get('amount')
+                    if not raw:
+                        continue
+
+                    amount = money(raw)
+                    direction = (
+                        'entrata' if amount > 0
+                        else 'uscita' if amount < 0
+                        else ''
+                    )
+
+                    if not direction:
+                        continue
+
+                tx.append({
+                    'booking_date': booked,
+                    'value_date': valdate,
+                    'amount': amount,
+                    'direction': direction,
+                    'description': (
+                        row.get('descrizione')
+                        or row.get('causale')
+                        or row.get('description')
+                        or ''
+                    ),
+                    'counterparty': (
+                        row.get('intestatario')
+                        or row.get('controparte')
+                    ),
+                    'counterparty_iban': (
+                        row.get('iban controparte')
+                        or row.get('iban')
+                    ),
+                    'balance_after': None,
+                    'category': row.get('categoria'),
+                })
+
+            parsed = {
+                'transactions': tx,
+                'opening_balance': None,
+                'closing_balance': None,
+                'warnings': [
+                    'CSV importato con mappatura delle intestazioni più comuni. Controllare i dati.'
+                ],
+            }
+
+        except Exception as exc:
+            raise HTTPException(422, f'CSV non leggibile: {exc}')
+
+    txs = parsed['transactions']
+
     if not txs:
         if suffix == '.pdf':
             diagnostics = parsed.get('diagnostics') or {}
             chars = diagnostics.get('normal_text_chars', 0)
+
             if chars < 30:
-                detail = ('Il PDF non contiene testo sufficiente da estrarre. Potrebbe essere una scansione o un PDF protetto. '
-                          'Prova a esportare l’estratto da BPER in CSV oppure in PDF con testo selezionabile.')
+                detail = (
+                    'Il PDF non contiene testo sufficiente da estrarre. '
+                    'Potrebbe essere una scansione o un PDF protetto. '
+                    'Prova a esportare l’estratto da BPER in CSV oppure '
+                    'in PDF con testo selezionabile.'
+                )
             else:
-                detail = ('Il PDF contiene testo, ma il formato delle righe non è stato riconosciuto dal parser. '
-                          f"Pagine: {parsed.get('pages', 0)}; righe estratte: {diagnostics.get('normal_text_lines', 0)}; "
-                          f"righe in layout: {diagnostics.get('layout_text_lines', 0)}. "
-                          'Nessun movimento è stato salvato. Esporta da BPER un CSV dei movimenti: il layout specifico del PDF richiede una verifica.')
+                detail = (
+                    'Il PDF contiene testo, ma il formato delle righe '
+                    'non è stato riconosciuto dal parser. '
+                    f"Pagine: {parsed.get('pages', 0)}; "
+                    f"righe estratte: {diagnostics.get('normal_text_lines', 0)}; "
+                    f"righe in layout: {diagnostics.get('layout_text_lines', 0)}. "
+                    'Nessun movimento è stato salvato. Esporta da BPER '
+                    'un CSV dei movimenti: il layout specifico del PDF '
+                    'richiede una verifica.'
+                )
         else:
-            detail = 'Il CSV è stato letto, ma non sono state riconosciute righe di movimento. Controlla intestazioni e colonna importo.'
+            detail = (
+                'Il CSV è stato letto, ma non sono state riconosciute '
+                'righe di movimento. Controlla intestazioni e colonna importo.'
+            )
+
         raise HTTPException(422, detail)
-    # Calcolo del saldo in ordine cronologico; la visualizzazione frontend ordina per data,
-    # senza dipendere dall'ordine fisico delle righe nel PDF.
-    chronological=sorted(txs,key=lambda t:(t['booking_date'],t['value_date'] or t['booking_date']))
-    running=parsed.get('opening_balance')
-    balance_by_object={}
+
+    # Calcolo del saldo in ordine cronologico.
+    chronological = sorted(
+        txs,
+        key=lambda t: (
+            t['booking_date'],
+            t['value_date'] or t['booking_date']
+        )
+    )
+
+    running = parsed.get('opening_balance')
+
     for t in chronological:
         if running is not None:
             running += t['amount']
-            balance_by_object[id(t)]=running
-            t['balance_after']=running
-    ordered=txs
-    calculated=running
-    difference=(calculated-parsed['closing_balance']) if calculated is not None and parsed.get('closing_balance') is not None else None
+            t['balance_after'] = running
+
+    ordered = txs
+    calculated = running
+
+    difference = (
+        calculated - parsed['closing_balance']
+        if calculated is not None
+        and parsed.get('closing_balance') is not None
+        else None
+    )
+
     if difference is not None and abs(difference) >= Decimal('0.01'):
         parsed.setdefault('warnings', []).append(
-            f"RICONCILIAZIONE NON QUADRATA: saldo iniziale + movimenti = {calculated:.2f} EUR, "
-            f"saldo finale PDF = {parsed['closing_balance']:.2f} EUR, differenza = {difference:.2f} EUR. "
-            "Possibili movimenti mancanti o assegnazioni errate tra USCITE e INGRESSO."
+            f"RICONCILIAZIONE NON QUADRATA: saldo iniziale + movimenti = "
+            f"{calculated:.2f} EUR, saldo finale PDF = "
+            f"{parsed['closing_balance']:.2f} EUR, differenza = "
+            f"{difference:.2f} EUR. Possibili movimenti mancanti o "
+            "assegnazioni errate tra USCITE e INGRESSO."
         )
     elif calculated is None or parsed.get('closing_balance') is None:
-        parsed.setdefault('warnings', []).append("Saldo iniziale o finale non individuato: impossibile verificare la completezza dei movimenti.")
+        parsed.setdefault('warnings', []).append(
+            "Saldo iniziale o finale non individuato: impossibile "
+            "verificare la completezza dei movimenti."
+        )
+
     try:
-        save_document("bank-statements", data, suffix, "application/pdf" if suffix == ".pdf" else "text/csv")
+        save_document(
+            "bank-statements",
+            data,
+            suffix,
+            "application/pdf" if suffix == ".pdf" else "text/csv"
+        )
     except StorageError as exc:
         raise HTTPException(502, str(exc))
-    statement=BankStatement(filename=name,opening_balance=parsed.get('opening_balance'),closing_balance=parsed.get('closing_balance'),calculated_closing_balance=calculated,reconciliation_difference=difference,transaction_count=len(txs),warnings=json.dumps(parsed.get('warnings',[]),ensure_ascii=False))
-    db.add(statement); db.flush()
-    inserted=0; flagged=0; seen_signatures=set(); key_occurrences={}
+
+    statement = BankStatement(
+        filename=name,
+        opening_balance=parsed.get('opening_balance'),
+        closing_balance=parsed.get('closing_balance'),
+        calculated_closing_balance=calculated,
+        reconciliation_difference=difference,
+        transaction_count=len(txs),
+        warnings=json.dumps(
+            parsed.get('warnings', []),
+            ensure_ascii=False
+        )
+    )
+
+    db.add(statement)
+    db.flush()
+
+    # Prepara tutti i movimenti prima di interrogare il database.
+    prepared = []
+    keys = set()
+    normalized_counterparties = set()
+    booking_dates = set()
+
     for t in ordered:
-        amount=Decimal(str(t['amount'])).quantize(Decimal('0.01'))
-        direction=(t.get('direction') or '').casefold()
+        amount = Decimal(str(t['amount'])).quantize(Decimal('0.01'))
+        direction = (t.get('direction') or '').casefold()
+
         if direction in ('uscita', 'uscite'):
             amount = -abs(amount)
             t['direction'] = 'uscita'
@@ -148,32 +311,205 @@ async def import_statement(file: UploadFile=File(...), db: Session=Depends(get_d
             t['direction'] = 'entrata'
         else:
             t['direction'] = 'entrata' if amount > 0 else 'uscita'
-        key=hashlib.sha256(f"{t['booking_date']}|{t.get('value_date')}|{amount}|{t.get('description','').strip()}|{t.get('counterparty_iban') or ''}".encode()).hexdigest()
-        existing=db.scalar(select(BankMovement).where(BankMovement.import_key==key))
-        possible=existing is not None
-        # La chiave logica identifica un possibile duplicato, ma non è la chiave
-        # univoca del record: lo stesso movimento può comparire più volte nello
-        # stesso estratto (es. due pagamenti uguali). Aggiungiamo statement e
-        # occorrenza per rispettare il vincolo UNIQUE senza perdere righe.
-        occurrence=key_occurrences.get(key, 0)
-        key_occurrences[key]=occurrence+1
-        unique_import_key=hashlib.sha256(f'{key}|statement:{statement.id}|occurrence:{occurrence}'.encode()).hexdigest()
+
+        description = t.get('description') or ''
+
+        key = hashlib.sha256(
+            f"{t['booking_date']}|{t.get('value_date')}|{amount}|"
+            f"{description.strip()}|{t.get('counterparty_iban') or ''}"
+            .encode()
+        ).hexdigest()
+
+        normalized = _normalize_counterparty(t.get('counterparty'))
+
+        keys.add(key)
+        booking_dates.add(t['booking_date'])
+
+        if normalized:
+            normalized_counterparties.add(normalized)
+
+        prepared.append({
+            'transaction': t,
+            'amount': amount,
+            'key': key,
+            'normalized_counterparty': normalized,
+            'description': description,
+        })
+
+    # Una sola query per verificare le chiavi già presenti.
+    existing_keys = set()
+
+    if keys:
+        existing_keys = set(
+            db.scalars(
+                select(BankMovement.import_key).where(
+                    BankMovement.import_key.in_(keys)
+                )
+            ).all()
+        )
+
+    # Una sola query per recuperare le regole delle controparti.
+    rules_by_counterparty = {}
+
+    if normalized_counterparties:
+        saved_rules = db.scalars(
+            select(CounterpartyRule).where(
+                CounterpartyRule.normalized_counterparty.in_(
+                    normalized_counterparties
+                )
+            )
+        ).all()
+
+        rules_by_counterparty = {
+            rule.normalized_counterparty: rule
+            for rule in saved_rules
+        }
+
+    # Recupera in blocco i movimenti delle date interessate.
+    existing_signatures = set()
+
+    if booking_dates:
+        existing_movements = db.execute(
+            select(
+                BankMovement.booking_date,
+                BankMovement.amount,
+                BankMovement.description,
+            ).where(
+                BankMovement.booking_date.in_(booking_dates)
+            )
+        ).all()
+
+        existing_signatures = {
+            (row.booking_date, row.amount, row.description)
+            for row in existing_movements
+        }
+
+    inserted = 0
+    flagged = 0
+    seen_signatures = set()
+    key_occurrences = {}
+
+    for item in prepared:
+        t = item['transaction']
+        amount = item['amount']
+        key = item['key']
+        normalized = item['normalized_counterparty']
+        description = item['description']
+
+        possible = key in existing_keys
+
+        # La chiave univoca include estratto e occorrenza.
+        occurrence = key_occurrences.get(key, 0)
+        key_occurrences[key] = occurrence + 1
+
+        unique_import_key = hashlib.sha256(
+            f'{key}|statement:{statement.id}|occurrence:{occurrence}'
+            .encode()
+        ).hexdigest()
+
         invoice_amounts = t.get('invoice_amounts') or []
-        invoice_amount = invoice_amounts[0] if len(invoice_amounts) == 1 else None
-        invoice_details = {"invoices": t.get('invoice_details') or [], "amounts": [str(x) for x in invoice_amounts], "fees": [str(x) for x in (t.get('fees') or [])]}
-        normalized_counterparty = _normalize_counterparty(t.get('counterparty'))
-        saved_rule = db.scalar(select(CounterpartyRule).where(CounterpartyRule.normalized_counterparty == normalized_counterparty)) if normalized_counterparty else None
-        category = t.get('category') or (saved_rule.category if saved_rule else None)
-        row=BankMovement(booking_date=t['booking_date'],value_date=t.get('value_date'),amount=amount,direction=t.get('direction') or ('entrata' if amount>0 else 'uscita'),description=t.get('description') or '',invoice_amount=invoice_amount,invoice_details=json.dumps(invoice_details,ensure_ascii=False),cig_codes=json.dumps(t.get('cig_codes') or [],ensure_ascii=False),counterparty=t.get('counterparty'),counterparty_iban=t.get('counterparty_iban'),balance_after=t.get('balance_after'),category=category,source_filename=name,import_key=unique_import_key,possible_duplicate=possible)
-        # Cerca anche movimenti già presenti con stessa data/importo/causale normalizzata.
-        signature=(row.booking_date,row.amount,row.description.strip().casefold())
-        similar=db.scalar(select(BankMovement.id).where(BankMovement.booking_date==row.booking_date, BankMovement.amount==row.amount, BankMovement.description==row.description))
-        row.possible_duplicate=bool(possible or similar or signature in seen_signatures)
+        invoice_amount = (
+            invoice_amounts[0]
+            if len(invoice_amounts) == 1
+            else None
+        )
+
+        invoice_details = {
+            "invoices": t.get('invoice_details') or [],
+            "amounts": [str(x) for x in invoice_amounts],
+            "fees": [str(x) for x in (t.get('fees') or [])],
+        }
+
+        saved_rule = rules_by_counterparty.get(normalized)
+        category = (
+            t.get('category')
+            or (saved_rule.category if saved_rule else None)
+        )
+
+        row = BankMovement(
+            booking_date=t['booking_date'],
+            value_date=t.get('value_date'),
+            amount=amount,
+            direction=t.get('direction') or (
+                'entrata' if amount > 0 else 'uscita'
+            ),
+            description=description,
+            invoice_amount=invoice_amount,
+            invoice_details=json.dumps(
+                invoice_details,
+                ensure_ascii=False
+            ),
+            cig_codes=json.dumps(
+                t.get('cig_codes') or [],
+                ensure_ascii=False
+            ),
+            counterparty=t.get('counterparty'),
+            counterparty_iban=t.get('counterparty_iban'),
+            balance_after=t.get('balance_after'),
+            category=category,
+            source_filename=name,
+            import_key=unique_import_key,
+            possible_duplicate=possible,
+        )
+
+        # Mantiene il controllo dei duplicati per data, importo e causale.
+        exact_signature = (
+            row.booking_date,
+            row.amount,
+            row.description,
+        )
+
+        signature = (
+            row.booking_date,
+            row.amount,
+            row.description.strip().casefold(),
+        )
+
+        similar = exact_signature in existing_signatures
+
+        row.possible_duplicate = bool(
+            possible or similar or signature in seen_signatures
+        )
+
         seen_signatures.add(signature)
-        if row.possible_duplicate: flagged+=1
-        db.add(row); inserted+=1
+
+        if row.possible_duplicate:
+            flagged += 1
+
+        db.add(row)
+        inserted += 1
+
     db.commit()
-    return {'statement_id':statement.id,'filename':name,'imported':inserted,'flagged_duplicates':flagged,'opening_balance':str(statement.opening_balance) if statement.opening_balance is not None else None,'closing_balance':str(statement.closing_balance) if statement.closing_balance is not None else None,'calculated_closing_balance':str(statement.calculated_closing_balance) if statement.calculated_closing_balance is not None else None,'reconciliation_difference':str(statement.reconciliation_difference) if statement.reconciliation_difference is not None else None,'warnings':parsed.get('warnings',[]),'pages':parsed.get('pages')}
+
+    return {
+        'statement_id': statement.id,
+        'filename': name,
+        'imported': inserted,
+        'flagged_duplicates': flagged,
+        'opening_balance': (
+            str(statement.opening_balance)
+            if statement.opening_balance is not None
+            else None
+        ),
+        'closing_balance': (
+            str(statement.closing_balance)
+            if statement.closing_balance is not None
+            else None
+        ),
+        'calculated_closing_balance': (
+            str(statement.calculated_closing_balance)
+            if statement.calculated_closing_balance is not None
+            else None
+        ),
+        'reconciliation_difference': (
+            str(statement.reconciliation_difference)
+            if statement.reconciliation_difference is not None
+            else None
+        ),
+        'warnings': parsed.get('warnings', []),
+        'pages': parsed.get('pages'),
+    }
+
 
 @router.get('/movements')
 def list_movements(search:Optional[str]=None, date_from:Optional[date]=None, date_to:Optional[date]=None, direction:Optional[str]=None, category:Optional[str]=None, duplicates_only:bool=False, db:Session=Depends(get_db)):
