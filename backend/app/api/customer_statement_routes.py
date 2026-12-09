@@ -154,10 +154,60 @@ def read_pdf_rows(data: bytes) -> list[dict]:
     return parsed
 
 def serialize_import(imp: CustomerStatementImport, db: Session, include_rows: bool = False):
-    result = {"id":imp.id,"filename":imp.filename,"file_format":imp.file_format,"imported_at":imp.imported_at.isoformat(),"source_year":imp.source_year,"rows_imported":imp.rows_imported,"rows_ignored_other_year":imp.rows_ignored_other_year,"rows_unmatched":imp.rows_unmatched,"rows_matched":imp.rows_matched}
+    result = {
+        "id": imp.id,
+        "filename": imp.filename,
+        "file_format": imp.file_format,
+        "imported_at": imp.imported_at.isoformat(),
+        "source_year": imp.source_year,
+        "rows_imported": imp.rows_imported,
+        "rows_ignored_other_year": imp.rows_ignored_other_year,
+        "rows_unmatched": imp.rows_unmatched,
+        "rows_matched": imp.rows_matched,
+    }
+
     if include_rows:
-        rows = db.scalars(select(CustomerStatementRow).where(CustomerStatementRow.import_id==imp.id).order_by(CustomerStatementRow.row_date, CustomerStatementRow.id)).all()
-        result["rows"] = [{"id":r.id,"office_document_type":r.office_document_type,"document_number":r.document_number,"order_number":r.order_number,"amount":float(r.amount) if r.amount is not None else None,"vat_withholdings":float(r.vat_withholdings) if r.vat_withholdings is not None else None,"paid":float(r.paid) if r.paid is not None else None,"balance":float(r.balance) if r.balance is not None else None,"liquidated":r.liquidated,"row_date":r.row_date.isoformat() if r.row_date else None,"status":r.status,"match_status":r.match_status,"match_note":r.match_note,"invoice_id":r.invoice_id,"invoice_number":db.get(SalesInvoice,r.invoice_id).invoice_number if r.invoice_id and db.get(SalesInvoice,r.invoice_id) else None} for r in rows]
+        rows = db.scalars(
+            select(CustomerStatementRow)
+            .where(CustomerStatementRow.import_id == imp.id)
+            .order_by(CustomerStatementRow.row_date, CustomerStatementRow.id)
+        ).all()
+
+        invoice_ids = {
+            row.invoice_id for row in rows
+            if row.invoice_id is not None
+        }
+
+        invoice_numbers = {}
+        if invoice_ids:
+            invoice_numbers = dict(
+                db.execute(
+                    select(SalesInvoice.id, SalesInvoice.invoice_number)
+                    .where(SalesInvoice.id.in_(invoice_ids))
+                ).all()
+            )
+
+        result["rows"] = [
+            {
+                "id": r.id,
+                "office_document_type": r.office_document_type,
+                "document_number": r.document_number,
+                "order_number": r.order_number,
+                "amount": float(r.amount) if r.amount is not None else None,
+                "vat_withholdings": float(r.vat_withholdings) if r.vat_withholdings is not None else None,
+                "paid": float(r.paid) if r.paid is not None else None,
+                "balance": float(r.balance) if r.balance is not None else None,
+                "liquidated": r.liquidated,
+                "row_date": r.row_date.isoformat() if r.row_date else None,
+                "status": r.status,
+                "match_status": r.match_status,
+                "match_note": r.match_note,
+                "invoice_id": r.invoice_id,
+                "invoice_number": invoice_numbers.get(r.invoice_id),
+            }
+            for r in rows
+        ]
+
     return result
 
 @router.get("")
@@ -258,12 +308,20 @@ def rematch_existing_statements(db: Session = Depends(get_db)):
             row.match_status = "NON_ABBINATA"
             row.match_note = "Nessuna fattura con numero corrispondente e data nello stesso anno della riga dell'estratto conto."
             unmatched += 1
+        rows_by_import = {}
+
+    for row in rows:
+        counts = rows_by_import.setdefault(row.import_id, [0, 0])
+
+        if row.match_status == "ABBINATA_INCASSATA":
+            counts[0] += 1
+        else:
+            counts[1] += 1
+
     for imp in imports:
-        own = [r for r in rows if r.import_id == imp.id]
-        imp.rows_matched = sum(r.match_status == "ABBINATA_INCASSATA" for r in own)
-        imp.rows_unmatched = sum(r.match_status != "ABBINATA_INCASSATA" for r in own)
-    db.commit()
-    return {"rows_processed": len(rows), "rows_matched": matched, "rows_unmatched": unmatched}
+        matched_count, unmatched_count = rows_by_import.get(imp.id, (0, 0))
+        imp.rows_matched = matched_count
+        imp.rows_unmatched = unmatched_count
 
 @router.get("/{import_id}")
 def get_import(import_id:int, db:Session=Depends(get_db)):
