@@ -290,58 +290,190 @@ def _normalize_party(value: str | None) -> str:
     return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKD", value or "").encode("ascii", "ignore").decode("ascii").lower())
 
 
-def matching_bank_movements(row: PurchaseInvoice, db: Session) -> list[BankMovement]:
-    """Suggerisce pagamenti solo con importo coincidente e controparte/casuale compatibile."""
+def _load_bank_movements_by_amount(db: Session) -> dict[int, list[BankMovement]]:
+    """Carica una sola volta i movimenti in uscita e li indicizza per importo."""
+    movements = db.scalars(
+        select(BankMovement)
+        .where(BankMovement.direction == "uscita")
+        .order_by(BankMovement.booking_date.desc())
+    ).all()
+
+    indexed: dict[int, list[BankMovement]] = {}
+    for movement in movements:
+        cents = int((abs(Decimal(movement.amount)) * 100).to_integral_value())
+        indexed.setdefault(cents, []).append(movement)
+
+    return indexed
+
+
+def matching_bank_movements(
+    row: PurchaseInvoice,
+    movements_by_amount: dict[int, list[BankMovement]],
+) -> list[BankMovement]:
+    """Trova pagamenti compatibili senza interrogare nuovamente il database."""
     supplier = _normalize_party(row.supplier_name)
-    supplier_ascii = unicodedata.normalize("NFKD", row.supplier_name or "").encode("ascii", "ignore").decode("ascii").lower()
-    legal_suffixes = {"srl", "srls", "spa", "sapa", "snc", "sas", "societa", "soc", "co", "ltd", "limited", "inc"}
-    tokens = [_normalize_party(token) for token in re.findall(r"[a-z0-9]+", supplier_ascii) if len(token) >= 5 and token not in legal_suffixes]
-    candidates = list(db.scalars(select(BankMovement).where(BankMovement.direction == "uscita").order_by(BankMovement.booking_date.desc())).all())
+    supplier_ascii = (
+        unicodedata.normalize("NFKD", row.supplier_name or "")
+        .encode("ascii", "ignore")
+        .decode("ascii")
+        .lower()
+    )
+    legal_suffixes = {
+        "srl", "srls", "spa", "sapa", "snc", "sas",
+        "societa", "soc", "co", "ltd", "limited", "inc",
+    }
+    tokens = [
+        _normalize_party(token)
+        for token in re.findall(r"[a-z0-9]+", supplier_ascii)
+        if len(token) >= 5 and token not in legal_suffixes
+    ]
+
+    target_amount = abs(Decimal(row.gross_amount))
+    target_cents = int((target_amount * 100).to_integral_value())
+
+    # Considera soltanto movimenti con importo entro 2 centesimi.
+    candidates = []
+    for cents in range(target_cents - 2, target_cents + 3):
+        for movement in movements_by_amount.get(cents, []):
+            if abs(abs(Decimal(movement.amount)) - target_amount) <= Decimal("0.02"):
+                candidates.append(movement)
+
+    candidates.sort(key=lambda movement: movement.booking_date, reverse=True)
+
     amount_party_matches = []
     invoice_ref_matches = []
     invoice_number = _normalize_party(str(row.invoice_number or ""))
-    # Un riferimento è considerato valido anche se nella causale compaiono slash,
-    # trattini o spazi diversi rispetto al numero registrato nella fattura.
     invoice_compact = re.sub(r"[^a-z0-9]", "", invoice_number)
+
     for movement in candidates:
-        if abs(abs(Decimal(movement.amount)) - abs(Decimal(row.gross_amount))) > Decimal("0.02"):
-            continue
         raw_text = f"{movement.counterparty or ''} {movement.description or ''}"
-        text = _normalize_party(raw_text)
-        party_match = bool(supplier and (supplier in text or any(token in text for token in tokens)))
+        normalized_text = _normalize_party(raw_text)
+
+        party_match = bool(
+            supplier
+            and (
+                supplier in normalized_text
+                or any(token in normalized_text for token in tokens)
+            )
+        )
         if not party_match:
             continue
+
         amount_party_matches.append(movement)
-        compact_text = re.sub(r"[^a-z0-9]", "", text)
+        compact_text = re.sub(r"[^a-z0-9]", "", normalized_text)
+
         if invoice_compact and invoice_compact in compact_text:
             invoice_ref_matches.append(movement)
-    # Se più fatture dello stesso fornitore hanno lo stesso importo, si conferma
-    # il collegamento solo se la causale identifica il numero fattura.
+
     if invoice_ref_matches:
         return invoice_ref_matches
+
     if len(amount_party_matches) == 1:
         return amount_party_matches
+
     return []
 
 
-def serialize(row: PurchaseInvoice, db: Session | None = None) -> dict:
-    matches = matching_bank_movements(row, db) if db is not None else []
-    return {"id": row.id, "invoice_number": row.invoice_number, "issue_date": row.issue_date.isoformat(), "supplier_name": row.supplier_name, "supplier_vat": row.supplier_vat, "supplier_cf": row.supplier_cf, "currency": row.currency, "original_currency": row.original_currency or row.currency, "due_date": row.due_date.isoformat() if row.due_date else None, "supplier_address": row.supplier_address, "supplier_city": row.supplier_city, "supplier_province": row.supplier_province, "supplier_postal_code": row.supplier_postal_code, "supplier_country": row.supplier_country, "description": row.description, "net_amount": float(row.net_amount), "vat_amount": float(row.vat_amount), "gross_amount": float(row.gross_amount), "source_filename": row.source_filename, "source_format": row.source_format, "status": "PAGATA" if matches else "NON PAGATA", "reconciliation_status": "RICONCILIATA" if matches else "DA RICONCILIARE", "linked_movements": [{"id": m.id, "booking_date": m.booking_date.isoformat(), "amount": float(m.amount), "counterparty": m.counterparty, "description": m.description} for m in matches]}
+def serialize(
+    row: PurchaseInvoice,
+    movements_by_amount: dict[int, list[BankMovement]] | None = None,
+) -> dict:
+    matches = (
+        matching_bank_movements(row, movements_by_amount)
+        if movements_by_amount is not None
+        else []
+    )
+
+    return {
+        "id": row.id,
+        "invoice_number": row.invoice_number,
+        "issue_date": row.issue_date.isoformat(),
+        "supplier_name": row.supplier_name,
+        "supplier_vat": row.supplier_vat,
+        "supplier_cf": row.supplier_cf,
+        "currency": row.currency,
+        "original_currency": row.original_currency or row.currency,
+        "due_date": row.due_date.isoformat() if row.due_date else None,
+        "supplier_address": row.supplier_address,
+        "supplier_city": row.supplier_city,
+        "supplier_province": row.supplier_province,
+        "supplier_postal_code": row.supplier_postal_code,
+        "supplier_country": row.supplier_country,
+        "description": row.description,
+        "net_amount": float(row.net_amount),
+        "vat_amount": float(row.vat_amount),
+        "gross_amount": float(row.gross_amount),
+        "source_filename": row.source_filename,
+        "source_format": row.source_format,
+        "status": "PAGATA" if matches else "NON PAGATA",
+        "reconciliation_status": "RICONCILIATA" if matches else "DA RICONCILIARE",
+        "linked_movements": [
+            {
+                "id": movement.id,
+                "booking_date": movement.booking_date.isoformat(),
+                "amount": float(movement.amount),
+                "counterparty": movement.counterparty,
+                "description": movement.description,
+            }
+            for movement in matches
+        ],
+    }
 
 
 @router.get("")
-def list_purchase_invoices(search: Optional[str] = None, supplier: Optional[str] = None, db: Session = Depends(get_db)):
+def list_purchase_invoices(
+    search: Optional[str] = None,
+    supplier: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
     filters = []
+
     if search and search.strip():
         term = f"%{search.strip()}%"
-        filters.append(or_(PurchaseInvoice.invoice_number.ilike(term), PurchaseInvoice.supplier_name.ilike(term), PurchaseInvoice.supplier_vat.ilike(term), PurchaseInvoice.supplier_cf.ilike(term)))
+        filters.append(
+            or_(
+                PurchaseInvoice.invoice_number.ilike(term),
+                PurchaseInvoice.supplier_name.ilike(term),
+                PurchaseInvoice.supplier_vat.ilike(term),
+                PurchaseInvoice.supplier_cf.ilike(term),
+            )
+        )
+
     if supplier and supplier.strip():
         filters.append(PurchaseInvoice.supplier_name == supplier.strip())
-    query = select(PurchaseInvoice).where(*filters).order_by(PurchaseInvoice.issue_date.desc(), PurchaseInvoice.id.desc())
+
+    query = (
+        select(PurchaseInvoice)
+        .where(*filters)
+        .order_by(PurchaseInvoice.issue_date.desc(), PurchaseInvoice.id.desc())
+    )
     rows = list(db.scalars(query).all())
-    total = db.scalar(select(func.coalesce(func.sum(PurchaseInvoice.gross_amount), 0)).where(*filters)) or Decimal("0.00")
-    suppliers = list(db.scalars(select(PurchaseInvoice.supplier_name).distinct().order_by(PurchaseInvoice.supplier_name)).all())
-    return {"rows": [serialize(row, db) for row in rows], "total_purchases": float(total), "suppliers": suppliers, "count": len(rows)}
+
+    total = (
+        db.scalar(
+            select(func.coalesce(func.sum(PurchaseInvoice.gross_amount), 0))
+            .where(*filters)
+        )
+        or Decimal("0.00")
+    )
+
+    suppliers = list(
+        db.scalars(
+            select(PurchaseInvoice.supplier_name)
+            .distinct()
+            .order_by(PurchaseInvoice.supplier_name)
+        ).all()
+    )
+
+    # Una sola lettura dei movimenti per tutte le fatture della schermata.
+    movements_by_amount = _load_bank_movements_by_amount(db)
+
+    return {
+        "rows": [serialize(row, movements_by_amount) for row in rows],
+        "total_purchases": float(total),
+        "suppliers": suppliers,
+        "count": len(rows),
+    }
 
 
 @router.get("/{invoice_id}")
@@ -349,16 +481,30 @@ def get_purchase_invoice(invoice_id: int, db: Session = Depends(get_db)):
     row = db.get(PurchaseInvoice, invoice_id)
     if not row:
         raise HTTPException(404, "Fattura di acquisto non trovata.")
-    return serialize(row, db)
+
+    movements_by_amount = _load_bank_movements_by_amount(db)
+    return serialize(row, movements_by_amount)
 
 
 @router.patch("/{invoice_id}")
-def update_purchase_invoice(invoice_id: int, payload: dict, db: Session = Depends(get_db)):
+def update_purchase_invoice(
+    invoice_id: int,
+    payload: dict,
+    db: Session = Depends(get_db),
+):
     row = db.get(PurchaseInvoice, invoice_id)
     if not row:
         raise HTTPException(404, "Fattura di acquisto non trovata.")
-    allowed = {"invoice_number", "issue_date", "supplier_name", "supplier_vat", "supplier_cf", "currency", "original_currency", "due_date", "supplier_address", "supplier_city", "supplier_province", "supplier_postal_code", "supplier_country", "description", "net_amount", "vat_amount", "gross_amount"}
+
+    allowed = {
+        "invoice_number", "issue_date", "supplier_name", "supplier_vat",
+        "supplier_cf", "currency", "original_currency", "due_date",
+        "supplier_address", "supplier_city", "supplier_province",
+        "supplier_postal_code", "supplier_country", "description",
+        "net_amount", "vat_amount", "gross_amount",
+    }
     changes = {key: value for key, value in payload.items() if key in allowed}
+
     for key, value in changes.items():
         if key in {"issue_date", "due_date"}:
             if value in (None, ""):
@@ -368,46 +514,108 @@ def update_purchase_invoice(invoice_id: int, payload: dict, db: Session = Depend
                     value = date.fromisoformat(value[:10])
                 except ValueError:
                     raise HTTPException(422, f"Data non valida per il campo {key}.")
+
         if key in {"net_amount", "vat_amount", "gross_amount"}:
             try:
                 value = Decimal(str(value or 0)).quantize(Decimal("0.01"))
             except InvalidOperation:
                 raise HTTPException(422, f"Importo non valido per il campo {key}.")
+
         setattr(row, key, value)
+
     row.gross_amount = Decimal(row.net_amount or 0) + Decimal(row.vat_amount or 0)
+
     db.commit()
     db.refresh(row)
-    return serialize(row, db)
+
+    movements_by_amount = _load_bank_movements_by_amount(db)
+    return serialize(row, movements_by_amount)
 
 
 @router.post("/import")
-async def import_purchase_invoice(file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def import_purchase_invoice(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
     filename = Path(file.filename or "fattura-acquisto").name
     suffix = Path(filename).suffix.lower()
+
     if suffix not in {".xml", ".xls", ".xlsx"}:
-        raise HTTPException(415, "Formato non supportato. Carica un file Excel (.xls/.xlsx) oppure un XML FatturaPA.")
+        raise HTTPException(
+            415,
+            "Formato non supportato. Carica un file Excel (.xls/.xlsx) oppure un XML FatturaPA.",
+        )
+
     data = await file.read()
     if not data:
         raise HTTPException(422, "Il file è vuoto.")
+
     digest = hashlib.sha256(data).hexdigest()
-    existing = db.scalar(select(PurchaseInvoice).where(PurchaseInvoice.source_hash == digest))
+    existing = db.scalar(
+        select(PurchaseInvoice).where(PurchaseInvoice.source_hash == digest)
+    )
     if existing:
-        raise HTTPException(409, f"Questo documento è già stato importato come fattura {existing.invoice_number}.")
-    parsed_result = parse_fatturapa(data) if suffix == ".xml" else parse_excel(data, suffix)
-    parsed_rows = parsed_result.get("invoices", [parsed_result]) if isinstance(parsed_result, dict) else [parsed_result]
+        raise HTTPException(
+            409,
+            f"Questo documento è già stato importato come fattura {existing.invoice_number}.",
+        )
+
+    parsed_result = (
+        parse_fatturapa(data)
+        if suffix == ".xml"
+        else parse_excel(data, suffix)
+    )
+    parsed_rows = (
+        parsed_result.get("invoices", [parsed_result])
+        if isinstance(parsed_result, dict)
+        else [parsed_result]
+    )
+
     existing_rows = []
     for parsed in parsed_rows:
-        duplicate = db.scalar(select(PurchaseInvoice.id).where(PurchaseInvoice.invoice_number == parsed["invoice_number"], PurchaseInvoice.issue_date == parsed["issue_date"], PurchaseInvoice.supplier_name == parsed["supplier_name"]))
+        duplicate = db.scalar(
+            select(PurchaseInvoice.id).where(
+                PurchaseInvoice.invoice_number == parsed["invoice_number"],
+                PurchaseInvoice.issue_date == parsed["issue_date"],
+                PurchaseInvoice.supplier_name == parsed["supplier_name"],
+            )
+        )
         if duplicate:
             existing_rows.append(parsed["invoice_number"])
+
     if existing_rows:
-        raise HTTPException(409, "Fatture già presenti (nessun dato importato): " + ", ".join(existing_rows[:10]))
+        raise HTTPException(
+            409,
+            "Fatture già presenti (nessun dato importato): "
+            + ", ".join(existing_rows[:10]),
+        )
+
     try:
-        save_document("purchase-invoices", data, suffix, "application/octet-stream")
+        save_document(
+            "purchase-invoices",
+            data,
+            suffix,
+            "application/octet-stream",
+        )
     except StorageError as exc:
         raise HTTPException(502, str(exc)) from exc
-    rows = [PurchaseInvoice(**parsed, source_filename=filename, source_hash=digest if len(parsed_rows) == 1 else hashlib.sha256(f"{digest}:{idx}".encode()).hexdigest(), source_format=suffix[1:].upper()) for idx, parsed in enumerate(parsed_rows)]
+
+    rows = [
+        PurchaseInvoice(
+            **parsed,
+            source_filename=filename,
+            source_hash=(
+                digest
+                if len(parsed_rows) == 1
+                else hashlib.sha256(f"{digest}:{idx}".encode()).hexdigest()
+            ),
+            source_format=suffix[1:].upper(),
+        )
+        for idx, parsed in enumerate(parsed_rows)
+    ]
+
     db.add_all(rows)
+
     try:
         db.commit()
         for row in rows:
@@ -415,4 +623,17 @@ async def import_purchase_invoice(file: UploadFile = File(...), db: Session = De
     except Exception:
         db.rollback()
         raise
-    return serialize(rows[0], db) if len(rows) == 1 else {"imported_count": len(rows), "invoices": [serialize(row, db) for row in rows]}
+
+    # Anche l'importazione multipla riutilizza un solo caricamento dei movimenti.
+    movements_by_amount = _load_bank_movements_by_amount(db)
+
+    if len(rows) == 1:
+        return serialize(rows[0], movements_by_amount)
+
+    return {
+        "imported_count": len(rows),
+        "invoices": [
+            serialize(row, movements_by_amount)
+            for row in rows
+        ],
+    }
