@@ -385,7 +385,6 @@ def _delivery_summary_for_order(db: Session, order_id: int):
     elif total_delivered >= total_ordered and total_ordered > 0:
         status = "COMPLETAMENTE_CONSEGNATO"
     elif total_delivered > 0:
-        status = "PARZIALE"
         status = "PARZIALMENTE_CONSEGNATO"
     else:
         status = "NON_CONSEGNATO"
