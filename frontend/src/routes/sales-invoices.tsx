@@ -966,141 +966,171 @@ function SalesInvoicesPage() {
           )}
         </div>
 
+         
           <div className="w-full overflow-hidden">
-          <table className="w-full table-fixed text-left text-xs lg:text-sm">
-            <thead className="border-b border-[#D0D5E2] bg-[#F0F3FF]">
-              <tr>
-                <th className="w-12 px-4 py-3">
-                  <input
-                    type="checkbox"
-                    aria-label="Seleziona tutte le fatture della pagina"
-                    checked={allVisibleSelected}
-                    onChange={togglePageSelection}
-                    className="size-4 rounded border-[#AAB3C5] text-[#0037B0] focus:ring-[#0037B0]"
-                  />
-                </th>
-                <th className="px-3 py-3">
-                  {sortHeader("invoice_number", "Numero fattura")}
-                </th>
-                <th className="px-3 py-3">
-                  {sortHeader("issue_date", "Data")}
-                </th>
-                <th className="px-3 py-3">
-                  {sortHeader("customer_name", "Cliente")}
-                </th>
-                <th className="px-3 py-3">Rif. Ordine / DDT</th>
-                <th className="px-3 py-3 text-right">
-                  {sortHeader("gross_amount", "Totale")}
-                </th>
-                <th className="px-3 py-3">
-                  {sortHeader("status", "Stato SDI / Incasso")}
-                </th>
-                <th className="px-4 py-3 text-right">Azioni</th>
-              </tr>
-            </thead>
+            <table className="w-full table-fixed text-left text-xs lg:text-sm">
+              <colgroup>
+                <col style={{ width: "4%" }} />
+                <col style={{ width: "12%" }} />
+                <col style={{ width: "9%" }} />
+                <col style={{ width: "19%" }} />
+                <col style={{ width: "12%" }} />
+                <col style={{ width: "11%" }} />
+                <col style={{ width: "16%" }} />
+                <col style={{ width: "17%" }} />
+              </colgroup>
 
-            <tbody>
-              {paginatedRows.map((invoice) => {
-                const linked = invoice.linked_movements.length > 0;
-                const statementReference =
-                  invoice.statement_reconciliations?.[0]?.document_number;
+              <thead className="border-b border-[#D0D5E2] bg-[#F0F3FF]">
+                <tr>
+                  <th className="px-1 py-3 text-center">
+                    <input
+                      type="checkbox"
+                      aria-label="Seleziona tutte le fatture della pagina"
+                      checked={allVisibleSelected}
+                      onChange={togglePageSelection}
+                      className="size-4 rounded border-[#AAB3C5] text-[#0037B0] focus:ring-[#0037B0]"
+                    />
+                  </th>
+                  <th className="px-2 py-3">
+                    {sortHeader("invoice_number", "Numero fattura")}
+                  </th>
+                  <th className="px-2 py-3">
+                    {sortHeader("issue_date", "Data")}
+                  </th>
+                  <th className="px-2 py-3">
+                    {sortHeader("customer_name", "Cliente")}
+                  </th>
+                  <th className="px-2 py-3">Rif. Ordine / DDT</th>
+                  <th className="px-2 py-3 text-right">
+                    {sortHeader("gross_amount", "Totale")}
+                  </th>
+                  <th className="px-2 py-3">
+                    {sortHeader("status", "Stato SDI / Incasso")}
+                  </th>
+                  <th className="px-2 py-3 text-right">Azioni</th>
+                </tr>
+              </thead>
 
-                return (
-                  <tr
-                    key={invoice.id}
-                    onClick={() =>
-                      navigate({
-                        to: "/sales-invoices/$id",
-                        params: { id: String(invoice.id) },
-                      })
-                    }
-                    className="cursor-pointer border-b border-[#E7EAF1] transition-colors duration-150 hover:bg-[#F0F3FF]"
-                  >
-                    <td
-                      className="px-4 py-3.5"
-                      onClick={(event) => event.stopPropagation()}
+              <tbody>
+                {paginatedRows.map((invoice) => {
+                  const linked = invoice.linked_movements.length > 0;
+                  const statementReference =
+                    invoice.statement_reconciliations?.[0]?.document_number;
+
+                  return (
+                    <tr
+                      key={invoice.id}
+                      onClick={() =>
+                        navigate({
+                          to: "/sales-invoices/$id",
+                          params: { id: String(invoice.id) },
+                        })
+                      }
+                      className="cursor-pointer border-b border-[#E7EAF1] transition-colors duration-150 hover:bg-[#F0F3FF]"
                     >
-                      <input
-                        type="checkbox"
-                        aria-label={`Seleziona fattura ${invoice.invoice_number}`}
-                        checked={selectedInvoiceIds.includes(invoice.id)}
-                        onChange={() => toggleInvoiceSelection(invoice.id)}
-                        className="size-4 rounded border-[#AAB3C5] text-[#0037B0] focus:ring-[#0037B0]"
-                      />
-                    </td>
-
-                    <td className="px-3 py-3.5">
-                      <span className="font-mono text-xs font-semibold text-[#0037B0]">
-                        {invoice.invoice_number}
-                      </span>
-                    </td>
-
-                    <td className="whitespace-nowrap px-3 py-3.5 text-[#434655]">
-                      {formatDate(invoice.issue_date)}
-                    </td>
-
-                    <td className="max-w-[260px] px-3 py-3.5">
-                      <p className="truncate font-medium text-[#121C2C]">
-                        {invoice.customer_name}
-                      </p>
-                      {invoice.customer_vat && (
-                        <p className="mt-1 text-xs text-[#747686]">
-                          P.IVA {invoice.customer_vat}
-                        </p>
-                      )}
-                    </td>
-
-                    <td className="px-3 py-3.5">
-                      {statementReference ? (
-                        <span className="font-mono text-xs text-[#434655]">
-                          {statementReference}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-[#747686]">—</span>
-                      )}
-                    </td>
-
-                    <td className="whitespace-nowrap px-3 py-3.5 text-right font-semibold tabular-nums">
-                      {eur(invoice.gross_amount)}
-                    </td>
-
-                    <td className="px-3 py-3.5">
-                      <span
-                        className={`inline-flex whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-semibold ${getStatusStyle(invoice.status)}`}
+                      <td
+                        className="px-1 py-3 text-center"
+                        onClick={(event) => event.stopPropagation()}
                       >
-                        {getStatusLabel(invoice.status)}
-                      </span>
-                    </td>
+                        <input
+                          type="checkbox"
+                          aria-label={`Seleziona fattura ${invoice.invoice_number}`}
+                          checked={selectedInvoiceIds.includes(invoice.id)}
+                          onChange={() => toggleInvoiceSelection(invoice.id)}
+                          className="size-4 rounded border-[#AAB3C5] text-[#0037B0] focus:ring-[#0037B0]"
+                        />
+                      </td>
 
-                    <td
-                      className="px-4 py-3.5"
-                      onClick={(event) => event.stopPropagation()}
-                    >
-                      <div className="flex items-center justify-end gap-1">
-                        {!linked && (
-                          <button
-                            type="button"
-                            title="Trova incassi da collegare"
-                            aria-label={`Riconcilia fattura ${invoice.invoice_number}`}
-                            onClick={() =>
-                              setSelected(
-                                selected === invoice.id ? null : invoice.id,
-                              )
-                            }
-                            className="inline-flex size-8 items-center justify-center rounded text-[#006A63] transition hover:bg-[#99EFE5]/40"
+                      <td className="min-w-0 px-2 py-3">
+                        <span
+                          className="block truncate font-mono text-xs font-semibold text-[#0037B0]"
+                          title={invoice.invoice_number}
+                        >
+                          {invoice.invoice_number}
+                        </span>
+                      </td>
+
+                      <td className="px-2 py-3 text-[#434655]">
+                        <span className="block whitespace-nowrap text-xs">
+                          {formatDate(invoice.issue_date)}
+                        </span>
+                      </td>
+
+                      <td className="min-w-0 px-2 py-3">
+                        <p
+                          className="truncate font-medium text-[#121C2C]"
+                          title={invoice.customer_name}
+                        >
+                          {invoice.customer_name}
+                        </p>
+                        {invoice.customer_vat && (
+                          <p
+                            className="mt-1 truncate text-[10px] text-[#747686]"
+                            title={`P.IVA ${invoice.customer_vat}`}
                           >
-                            <Link2 className="size-4" />
-                          </button>
+                            P.IVA {invoice.customer_vat}
+                          </p>
                         )}
+                      </td>
 
-                        {linked && (
-                          <div className="flex flex-col items-end gap-2">
-                            {invoice.linked_movements.map((movement) => (
+                      <td className="min-w-0 px-2 py-3">
+                        {statementReference ? (
+                          <span
+                            className="block truncate font-mono text-xs text-[#434655]"
+                            title={statementReference}
+                          >
+                            {statementReference}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-[#747686]">—</span>
+                        )}
+                      </td>
+
+                      <td className="px-2 py-3 text-right font-semibold tabular-nums">
+                        <span className="whitespace-nowrap text-xs">
+                          {eur(invoice.gross_amount)}
+                        </span>
+                      </td>
+
+                      <td className="min-w-0 px-2 py-3">
+                        <span
+                          className={`inline-flex max-w-full whitespace-normal break-words rounded-full border px-2 py-1 text-[10px] font-semibold leading-tight lg:text-xs ${getStatusStyle(invoice.status)}`}
+                        >
+                          {getStatusLabel(invoice.status)}
+                        </span>
+                      </td>
+
+                      <td
+                        className="px-2 py-3"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <div className="flex flex-wrap items-center justify-end gap-1">
+                          {!linked && (
+                            <button
+                              type="button"
+                              title="Trova incassi da collegare"
+                              aria-label={`Riconcilia fattura ${invoice.invoice_number}`}
+                              onClick={() =>
+                                setSelected(
+                                  selected === invoice.id ? null : invoice.id,
+                                )
+                              }
+                              className="inline-flex size-7 shrink-0 items-center justify-center rounded text-[#006A63] transition hover:bg-[#99EFE5]/40"
+                            >
+                              <Link2 className="size-4" />
+                            </button>
+                          )}
+
+                          {linked &&
+                            invoice.linked_movements.map((movement) => (
                               <div
                                 key={movement.id}
-                                className="flex flex-wrap items-center justify-end gap-1"
+                                className="flex w-full flex-wrap items-center justify-end gap-1"
                               >
-                                <span className="mr-1 text-xs text-[#006A63]">
+                                <span
+                                  className="max-w-full truncate text-[10px] text-[#006A63]"
+                                  title={`${formatDate(movement.booking_date)} · ${eur(movement.amount)}`}
+                                >
                                   {formatDate(movement.booking_date)} ·{" "}
                                   {eur(movement.amount)}
                                 </span>
@@ -1112,7 +1142,7 @@ function SalesInvoicesPage() {
                                   onClick={() =>
                                     setEditMovement({ ...movement })
                                   }
-                                  className="inline-flex size-8 items-center justify-center rounded text-[#0037B0] transition hover:bg-[#DCE1FF]"
+                                  className="inline-flex size-7 shrink-0 items-center justify-center rounded text-[#0037B0] transition hover:bg-[#DCE1FF]"
                                 >
                                   <PencilLine className="size-4" />
                                 </button>
@@ -1125,38 +1155,37 @@ function SalesInvoicesPage() {
                                   onClick={() =>
                                     void unlink(invoice.id, movement)
                                   }
-                                  className="inline-flex size-8 items-center justify-center rounded text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+                                  className="inline-flex size-7 shrink-0 items-center justify-center rounded text-red-600 transition hover:bg-red-50 disabled:opacity-50"
                                 >
                                   <Unlink className="size-4" />
                                 </button>
                               </div>
                             ))}
-                          </div>
-                        )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+
+                {paginatedRows.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-14 text-center">
+                      <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
+                        <FileText className="size-9 text-[#A1ABC0]" />
+                        <p className="font-semibold text-[#121C2C]">
+                          Nessuna fattura trovata
+                        </p>
+                        <p className="text-sm text-[#747686]">
+                          Modifica i filtri di ricerca oppure importa una nuova fattura.
+                        </p>
                       </div>
                     </td>
                   </tr>
-                );
-              })}
+                )}
+              </tbody>
+            </table>
+          </div>
 
-              {paginatedRows.length === 0 && (
-                <tr>
-                  <td colSpan={8} className="px-4 py-14 text-center">
-                    <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
-                      <FileText className="size-9 text-[#A1ABC0]" />
-                      <p className="font-semibold text-[#121C2C]">
-                        Nessuna fattura trovata
-                      </p>
-                      <p className="text-sm text-[#747686]">
-                        Modifica i filtri di ricerca oppure importa una nuova fattura.
-                      </p>
-                    </div>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
 
         {/* Paginazione */}
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[#D0D5E2] px-4 py-3">
