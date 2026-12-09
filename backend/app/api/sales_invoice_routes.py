@@ -183,7 +183,7 @@ def list_sales_invoices(
     invoice_ids = [invoice.id for invoice in rows]
 
     # Carica tutti i movimenti bancari in un'unica interrogazione.
-       movements = db.scalars(
+          movements = db.scalars(
         select(BankMovement)
         .where(BankMovement.linked_sales_invoice_id.in_(invoice_ids))
         .order_by(BankMovement.booking_date.desc())
@@ -245,13 +245,14 @@ def get_sales_invoice(invoice_id: int, db: Session = Depends(get_db)):
         customer = db.scalar(select(Customer).where(Customer.name.ilike(invoice.customer_name.strip())))
     ddt_rows = []
     if customer:
-        ddt_rows = db.scalars(select(DeliveryNote).where(DeliveryNote.customer_id == customer.id).order_by(DeliveryNote.ddt_date.desc()).limit(100)).all()
-    result["linked_ddts"] = [{"id": d.id, "ddt_number": d.ddt_number, "ddt_date": d.ddt_date.isoformat(), "source_filename": d.source_filename, "status": d.status, "order_reference": d.order_reference, "order_number": d.order.order_number if d.order else None} for d in ddt_rows]
-    result["source_document_available"] = bool(invoice.source_filename and invoice.source_filename != "Inserimento manuale")
-    return result
-
-
-        ddt_rows = db.scalars(
+              ddt_rows = db.scalars(
+            select(DeliveryNote)
+            .options(joinedload(DeliveryNote.order))
+            .where(DeliveryNote.customer_id == customer.id)
+            .order_by(DeliveryNote.ddt_date.desc())
+            .limit(100)
+        ).all()
+ 
             select(DeliveryNote)
             .options(joinedload(DeliveryNote.order))
             .where(DeliveryNote.customer_id == customer.id)
