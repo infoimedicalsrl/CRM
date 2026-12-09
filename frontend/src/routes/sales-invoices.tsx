@@ -116,20 +116,18 @@ function getStatusLabel(status: string) {
   );
 }
 
+
 function getStatusStyle(status: string) {
   if (status === "INCASSATA") {
-    return "border-[#99EFE5] bg-[#99EFE5]/40 text-[#006A63]";
+    return "bg-[#99EFE5] text-[#00201D]";
   }
 
   if (status === "INCASSO_PARZIALE") {
-    return "border-amber-200 bg-amber-50 text-amber-800";
+    return "bg-[#FFDCC3] text-[#2F1500]";
   }
 
-  if (
-    status === "SCADUTA" ||
-    status === "ERRORE"
-  ) {
-    return "border-red-200 bg-red-50 text-red-700";
+  if (status === "SCADUTA" || status === "ERRORE") {
+    return "bg-[#FFDAD6] text-[#93000A]";
   }
 
   if (
@@ -138,11 +136,12 @@ function getStatusStyle(status: string) {
     status === "TRASMESSA" ||
     status === "CONSEGNATA"
   ) {
-    return "border-blue-200 bg-blue-50 text-[#0037B0]";
+    return "bg-[#DCE1FF] text-[#001551]";
   }
 
-  return "border-[#D0D5E2] bg-[#F0F3FF] text-[#434655]";
+  return "bg-[#F0F3FF] text-[#434655]";
 }
+
 
 function isSent(status: string) {
   return [
@@ -968,50 +967,52 @@ function SalesInvoicesPage() {
 
          
           <div className="w-full overflow-hidden">
-            <table className="w-full table-fixed text-left text-xs lg:text-sm">
-              <colgroup>
-                <col style={{ width: "4%" }} />
-                <col style={{ width: "12%" }} />
-                <col style={{ width: "9%" }} />
-                <col style={{ width: "19%" }} />
-                <col style={{ width: "12%" }} />
-                <col style={{ width: "11%" }} />
-                <col style={{ width: "16%" }} />
-                <col style={{ width: "17%" }} />
-              </colgroup>
-
+            
+          <div className="w-full overflow-x-auto">
+            <table className="w-full border-collapse text-left">
               <thead className="border-b border-[#D0D5E2] bg-[#F0F3FF]">
                 <tr>
-                  <th className="px-1 py-3 text-center">
+                  <th className="w-10 py-3 pl-4 pr-2">
                     <input
                       type="checkbox"
                       aria-label="Seleziona tutte le fatture della pagina"
                       checked={allVisibleSelected}
                       onChange={togglePageSelection}
-                      className="size-4 rounded border-[#AAB3C5] text-[#0037B0] focus:ring-[#0037B0]"
+                      className="size-4 rounded border-[#747686] text-[#0037B0] focus:ring-[#0037B0]"
                     />
                   </th>
-                  <th className="px-2 py-3">
+
+                  <th className="whitespace-nowrap px-2.5 py-3 text-[#434655]">
                     {sortHeader("invoice_number", "Numero fattura")}
                   </th>
-                  <th className="px-2 py-3">
+
+                  <th className="whitespace-nowrap px-2.5 py-3 text-[#434655]">
                     {sortHeader("issue_date", "Data")}
                   </th>
-                  <th className="px-2 py-3">
+
+                  <th className="whitespace-nowrap px-2.5 py-3 text-[#434655]">
                     {sortHeader("customer_name", "Cliente")}
                   </th>
-                  <th className="px-2 py-3">Rif. Ordine / DDT</th>
-                  <th className="px-2 py-3 text-right">
+
+                  <th className="whitespace-nowrap px-2.5 py-3 text-[#434655]">
+                    Rif. Ordine / DDT
+                  </th>
+
+                  <th className="whitespace-nowrap px-2.5 py-3 text-right text-[#434655]">
                     {sortHeader("gross_amount", "Totale")}
                   </th>
-                  <th className="px-2 py-3">
+
+                  <th className="whitespace-nowrap px-2.5 py-3 text-[#434655]">
                     {sortHeader("status", "Stato SDI / Incasso")}
                   </th>
-                  <th className="px-2 py-3 text-right">Azioni</th>
+
+                  <th className="whitespace-nowrap py-3 pl-2.5 pr-4 text-right text-[#434655]">
+                    Azioni
+                  </th>
                 </tr>
               </thead>
 
-              <tbody>
+              <tbody className="divide-y divide-[#D0D5E2]">
                 {paginatedRows.map((invoice) => {
                   const linked = invoice.linked_movements.length > 0;
                   const statementReference =
@@ -1026,10 +1027,10 @@ function SalesInvoicesPage() {
                           params: { id: String(invoice.id) },
                         })
                       }
-                      className="cursor-pointer border-b border-[#E7EAF1] transition-colors duration-150 hover:bg-[#F0F3FF]"
+                      className="cursor-pointer transition-colors duration-150 hover:bg-[#F0F3FF]"
                     >
                       <td
-                        className="px-1 py-3 text-center"
+                        className="py-3.5 pl-4 pr-2"
                         onClick={(event) => event.stopPropagation()}
                       >
                         <input
@@ -1037,74 +1038,54 @@ function SalesInvoicesPage() {
                           aria-label={`Seleziona fattura ${invoice.invoice_number}`}
                           checked={selectedInvoiceIds.includes(invoice.id)}
                           onChange={() => toggleInvoiceSelection(invoice.id)}
-                          className="size-4 rounded border-[#AAB3C5] text-[#0037B0] focus:ring-[#0037B0]"
+                          className="size-4 rounded border-[#747686] text-[#0037B0] focus:ring-[#0037B0]"
                         />
                       </td>
 
-                      <td className="min-w-0 px-2 py-3">
-                        <span
-                          className="block truncate font-mono text-xs font-semibold text-[#0037B0]"
-                          title={invoice.invoice_number}
-                        >
+                      <td className="whitespace-nowrap px-2.5 py-3.5">
+                        <span className="font-mono text-sm text-[#121C2C]">
                           {invoice.invoice_number}
                         </span>
                       </td>
 
-                      <td className="px-2 py-3 text-[#434655]">
-                        <span className="block whitespace-nowrap text-xs">
+                      <td className="whitespace-nowrap px-2.5 py-3.5">
+                        <span className="text-sm tabular-nums text-[#434655]">
                           {formatDate(invoice.issue_date)}
                         </span>
                       </td>
 
-                      <td className="min-w-0 px-2 py-3">
-                        <p
-                          className="truncate font-medium text-[#121C2C]"
-                          title={invoice.customer_name}
-                        >
+                      <td className="px-2.5 py-3.5">
+                        <span className="text-sm text-[#121C2C]">
                           {invoice.customer_name}
-                        </p>
-                        {invoice.customer_vat && (
-                          <p
-                            className="mt-1 truncate text-[10px] text-[#747686]"
-                            title={`P.IVA ${invoice.customer_vat}`}
-                          >
-                            P.IVA {invoice.customer_vat}
-                          </p>
-                        )}
+                        </span>
                       </td>
 
-                      <td className="min-w-0 px-2 py-3">
-                        {statementReference ? (
-                          <span
-                            className="block truncate font-mono text-xs text-[#434655]"
-                            title={statementReference}
-                          >
-                            {statementReference}
-                          </span>
-                        ) : (
-                          <span className="text-xs text-[#747686]">—</span>
-                        )}
+                      <td className="whitespace-nowrap px-2.5 py-3.5">
+                        <span className="font-mono text-sm text-[#434655]">
+                          {statementReference || "—"}
+                        </span>
                       </td>
 
-                      <td className="px-2 py-3 text-right font-semibold tabular-nums">
-                        <span className="whitespace-nowrap text-xs">
+                      <td className="whitespace-nowrap px-2.5 py-3.5 text-right">
+                        <span className="text-base font-semibold tabular-nums text-[#121C2C]">
                           {eur(invoice.gross_amount)}
                         </span>
                       </td>
 
-                      <td className="min-w-0 px-2 py-3">
+                      <td className="whitespace-nowrap px-2.5 py-3.5">
                         <span
-                          className={`inline-flex max-w-full whitespace-normal break-words rounded-full border px-2 py-1 text-[10px] font-semibold leading-tight lg:text-xs ${getStatusStyle(invoice.status)}`}
+                          role="status"
+                          className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${getStatusStyle(invoice.status)}`}
                         >
                           {getStatusLabel(invoice.status)}
                         </span>
                       </td>
 
                       <td
-                        className="px-2 py-3"
+                        className="py-3.5 pl-2.5 pr-4"
                         onClick={(event) => event.stopPropagation()}
                       >
-                        <div className="flex flex-wrap items-center justify-end gap-1">
+                        <div className="flex items-center justify-end gap-1">
                           {!linked && (
                             <button
                               type="button"
@@ -1115,9 +1096,9 @@ function SalesInvoicesPage() {
                                   selected === invoice.id ? null : invoice.id,
                                 )
                               }
-                              className="inline-flex size-7 shrink-0 items-center justify-center rounded text-[#006A63] transition hover:bg-[#99EFE5]/40"
+                              className="inline-flex size-8 items-center justify-center rounded text-[#006A63] transition hover:bg-[#99EFE5]"
                             >
-                              <Link2 className="size-4" />
+                              <Link2 className="size-5" />
                             </button>
                           )}
 
@@ -1125,39 +1106,31 @@ function SalesInvoicesPage() {
                             invoice.linked_movements.map((movement) => (
                               <div
                                 key={movement.id}
-                                className="flex w-full flex-wrap items-center justify-end gap-1"
+                                className="flex items-center gap-1"
                               >
-                                <span
-                                  className="max-w-full truncate text-[10px] text-[#006A63]"
-                                  title={`${formatDate(movement.booking_date)} · ${eur(movement.amount)}`}
-                                >
-                                  {formatDate(movement.booking_date)} ·{" "}
-                                  {eur(movement.amount)}
-                                </span>
-
                                 <button
                                   type="button"
-                                  title="Modifica incasso"
+                                  title={`Modifica incasso del ${formatDate(movement.booking_date)} · ${eur(movement.amount)}`}
                                   aria-label="Modifica incasso"
                                   onClick={() =>
                                     setEditMovement({ ...movement })
                                   }
-                                  className="inline-flex size-7 shrink-0 items-center justify-center rounded text-[#0037B0] transition hover:bg-[#DCE1FF]"
+                                  className="inline-flex size-8 items-center justify-center rounded text-[#0037B0] transition hover:bg-[#DCE1FF]"
                                 >
-                                  <PencilLine className="size-4" />
+                                  <PencilLine className="size-5" />
                                 </button>
 
                                 <button
                                   type="button"
-                                  title="Scollega incasso"
+                                  title={`Scollega incasso del ${formatDate(movement.booking_date)} · ${eur(movement.amount)}`}
                                   aria-label="Scollega incasso"
                                   disabled={busy}
                                   onClick={() =>
                                     void unlink(invoice.id, movement)
                                   }
-                                  className="inline-flex size-7 shrink-0 items-center justify-center rounded text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+                                  className="inline-flex size-8 items-center justify-center rounded text-[#BA1A1A] transition hover:bg-[#FFDAD6] disabled:opacity-50"
                                 >
-                                  <Unlink className="size-4" />
+                                  <Unlink className="size-5" />
                                 </button>
                               </div>
                             ))}
@@ -1172,9 +1145,11 @@ function SalesInvoicesPage() {
                     <td colSpan={8} className="px-4 py-14 text-center">
                       <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
                         <FileText className="size-9 text-[#A1ABC0]" />
+
                         <p className="font-semibold text-[#121C2C]">
                           Nessuna fattura trovata
                         </p>
+
                         <p className="text-sm text-[#747686]">
                           Modifica i filtri di ricerca oppure importa una nuova fattura.
                         </p>
@@ -1185,7 +1160,6 @@ function SalesInvoicesPage() {
               </tbody>
             </table>
           </div>
-
 
         {/* Paginazione */}
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[#D0D5E2] px-4 py-3">
