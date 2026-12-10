@@ -297,6 +297,61 @@ def get_sales_invoice(invoice_id: int, db: Session = Depends(get_db)):
     return result
 
 
+@router.delete("/{invoice_id}")
+def delete_sales_invoice(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+):
+    invoice = db.get(SalesInvoice, invoice_id)
+
+    if not invoice:
+        raise HTTPException(404, "Fattura non trovata.")
+
+    try:
+        # Recupera i movimenti bancari collegati alla fattura.
+        movements = list(
+            db.scalars(
+                select(BankMovement).where(
+                    BankMovement.linked_sales_invoice_id == invoice_id
+                )
+            ).all()
+        )
+
+        # Recupera le righe dell'estratto conto collegate.
+        statement_rows = list(
+            db.scalars(
+                select(CustomerStatementRow).where(
+                    CustomerStatementRow.invoice_id == invoice_id
+                )
+            ).all()
+        )
+
+        # Scollega i movimenti senza eliminarli dall'archivio.
+        for movement in movements:
+            movement.linked_sales_invoice_id = None
+
+        # Scollega le righe dell'estratto conto senza eliminarle.
+        for statement_row in statement_rows:
+            statement_row.invoice_id = None
+
+        # Salva gli scollegamenti prima di eliminare la fattura.
+        db.flush()
+        db.delete(invoice)
+        db.commit()
+
+        return {
+            "deleted": True,
+            "invoice_id": invoice_id,
+            "unlinked_movements": len(movements),
+            "unlinked_statement_rows": len(statement_rows),
+        }
+
+    except Exception:
+        db.rollback()
+        raise
+
+
+
 @router.patch("/{invoice_id}")
 def update_sales_invoice(invoice_id: int, payload: SalesInvoiceUpdate, db: Session = Depends(get_db)):
     invoice = db.get(SalesInvoice, invoice_id)
