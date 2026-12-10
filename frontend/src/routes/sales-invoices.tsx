@@ -1024,15 +1024,30 @@ function SalesInvoicesPage() {
               : `${selectedInvoiceIds.length} fatture selezionate`}
           </span>
 
+         
           {selectedInvoiceIds.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setSelectedInvoiceIds([])}
-              className="text-xs font-semibold text-[#0037B0] hover:underline"
-            >
-              Annulla selezione
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void deleteSelectedInvoices()}
+                className="inline-flex items-center gap-2 rounded-md bg-[#BA1A1A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#941515] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Trash2 className="size-4" />
+                Cancella {selectedInvoiceIds.length} fatture
+              </button>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setSelectedInvoiceIds([])}
+                className="text-xs font-semibold text-[#0037B0] hover:underline disabled:opacity-50"
+              >
+                Annulla selezione
+              </button>
+            </div>
           )}
+
         </div>
 
          
