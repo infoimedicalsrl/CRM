@@ -297,6 +297,73 @@ def get_sales_invoice(invoice_id: int, db: Session = Depends(get_db)):
     return result
 
 
+class BulkDeleteSalesInvoices(BaseModel):
+    invoice_ids: list[int] = Field(min_length=1)
+
+
+@router.post("/bulk-delete")
+def bulk_delete_sales_invoices(
+    payload: BulkDeleteSalesInvoices,
+    db: Session = Depends(get_db),
+):
+    invoice_ids = list(dict.fromkeys(payload.invoice_ids))
+
+    try:
+        invoices = list(
+            db.scalars(
+                select(SalesInvoice).where(
+                    SalesInvoice.id.in_(invoice_ids)
+                )
+            ).all()
+        )
+
+        if len(invoices) != len(invoice_ids):
+            raise HTTPException(
+                404,
+                "Una o più fatture selezionate non sono state trovate.",
+            )
+
+        movements = list(
+            db.scalars(
+                select(BankMovement).where(
+                    BankMovement.linked_sales_invoice_id.in_(invoice_ids)
+                )
+            ).all()
+        )
+
+        statement_rows = list(
+            db.scalars(
+                select(CustomerStatementRow).where(
+                    CustomerStatementRow.invoice_id.in_(invoice_ids)
+                )
+            ).all()
+        )
+
+        for movement in movements:
+            movement.linked_sales_invoice_id = None
+
+        for statement_row in statement_rows:
+            statement_row.invoice_id = None
+
+        db.flush()
+
+        for invoice in invoices:
+            db.delete(invoice)
+
+        db.commit()
+
+        return {
+            "deleted": True,
+            "deleted_count": len(invoices),
+            "deleted_invoice_ids": invoice_ids,
+            "unlinked_movements": len(movements),
+            "unlinked_statement_rows": len(statement_rows),
+        }
+
+    except Exception:
+        db.rollback()
+        raise
+
 @router.delete("/{invoice_id}")
 def delete_sales_invoice(
     invoice_id: int,
