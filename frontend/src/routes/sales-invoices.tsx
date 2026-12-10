@@ -1165,6 +1165,17 @@ function SalesInvoicesPage() {
                                 </button>
                               </div>
                             ))}
+
+                          <button
+                            type="button"
+                            title={`Elimina fattura ${invoice.invoice_number}`}
+                            aria-label={`Elimina fattura ${invoice.invoice_number}`}
+                            disabled={busy}
+                            onClick={() => void deleteInvoice(invoice)}
+                            className="inline-flex size-8 items-center justify-center rounded text-[#BA1A1A] transition hover:bg-[#FFDAD6] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <Trash2 className="size-5" />
+                          </button>
                         </div>
                       </td>
                     </tr>
