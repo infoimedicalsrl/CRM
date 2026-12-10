@@ -15,6 +15,7 @@ import {
   ArrowDown,
   Download,
   ReceiptText,
+  Trash2,
   Wallet,
   Clock3,
 } from "lucide-react";
@@ -460,7 +461,37 @@ function SalesInvoicesPage() {
       setBusy(false);
     }
   }
+  async function deleteInvoice(invoice: Invoice) {
+    const confirmed = window.confirm(
+      `ATTENZIONE!\n\nVuoi eliminare definitivamente la fattura ${invoice.invoice_number} del cliente ${invoice.customer_name}?\n\nI movimenti bancari e le righe dell'estratto conto collegati resteranno nell'archivio, ma verranno scollegati dalla fattura.\n\nQuesta operazione non può essere annullata.`,
+    );
 
+    if (!confirmed) return;
+
+    setBusy(true);
+    setError("");
+    setMessage("");
+
+    try {
+      await apiDelete(`/api/sales-invoices/${invoice.id}`);
+
+      setSelected(null);
+      setCandidates([]);
+      setSelectedInvoiceIds((current) =>
+        current.filter((id) => id !== invoice.id),
+      );
+
+      setMessage(
+        `Fattura ${invoice.invoice_number} eliminata. I movimenti bancari e le righe dell'estratto conto sono rimasti nell'archivio.`,
+      );
+
+      await load();
+    } catch (e) {
+      setError(humanizeError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function saveMovement(e: FormEvent) {
     e.preventDefault();
 
