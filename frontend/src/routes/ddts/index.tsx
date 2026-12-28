@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -116,6 +115,12 @@ function DDTsPage() {
     ddt_number: string;
   } | null>(null);
 
+  // Selezione multipla DDT
+  const [selectedDdtIds, setSelectedDdtIds] = useState<number[]>([]);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkDeleteError, setBulkDeleteError] = useState("");
+
   const q = useQuery({
     queryKey: ["ddts", filters],
     queryFn: () => getDDTs(filters),
@@ -173,6 +178,9 @@ function DDTsPage() {
       const deletedNumber = deleteTarget?.ddt_number;
 
       setDeleteTarget(null);
+      setSelectedDdtIds((current) =>
+        current.filter((id) => id !== deleteTarget?.id),
+      );
 
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["ddts"] }),
@@ -188,6 +196,92 @@ function DDTsPage() {
       toast.error(humanizeError(e));
     },
   });
+
+  // Seleziona o deseleziona un singolo DDT
+  function toggleDdtSelection(id: number) {
+    setSelectedDdtIds((current) =>
+      current.includes(id)
+        ? current.filter((selectedId) => selectedId !== id)
+        : [...current, id],
+    );
+  }
+
+  // Seleziona o deseleziona tutti i DDT della pagina corrente
+  function togglePageSelection(checked: boolean) {
+    const pageIds = paginatedRows.map((d) => d.id);
+
+    setSelectedDdtIds((current) => {
+      if (checked) {
+        return Array.from(new Set([...current, ...pageIds]));
+      }
+
+      return current.filter((id) => !pageIds.includes(id));
+    });
+  }
+
+  // Cancella tutti i DDT selezionati
+  async function deleteSelectedDdts() {
+    if (!selectedDdtIds.length || bulkDeleting) return;
+
+    const idsToDelete = [...selectedDdtIds];
+    const failedIds: number[] = [];
+    let deletedCount = 0;
+    let firstError: unknown = null;
+
+    setBulkDeleting(true);
+    setBulkDeleteError("");
+
+    try {
+      for (const id of idsToDelete) {
+        try {
+          await deleteDDT(id);
+          deletedCount++;
+        } catch (error) {
+          failedIds.push(id);
+
+          if (!firstError) {
+            firstError = error;
+          }
+        }
+      }
+
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["ddts"] }),
+        qc.invalidateQueries({ queryKey: ["orders"] }),
+        qc.invalidateQueries({ queryKey: ["dashboard"] }),
+      ]);
+
+      setSelectedDdtIds(failedIds);
+
+      if (failedIds.length > 0) {
+        const errorMessage = firstError
+          ? humanizeError(firstError)
+          : "Errore durante l'eliminazione.";
+
+        setBulkDeleteError(
+          `${deletedCount} DDT eliminati correttamente. ${failedIds.length} DDT non sono stati eliminati. ${errorMessage}`,
+        );
+
+        toast.error(
+          `${deletedCount} DDT eliminati. ${failedIds.length} non eliminati.`,
+        );
+      } else {
+        setBulkDeleteOpen(false);
+        setBulkDeleteError("");
+
+        toast.success(
+          deletedCount === 1
+            ? "DDT eliminato correttamente."
+            : `${deletedCount} DDT eliminati correttamente.`,
+        );
+      }
+    } catch (error) {
+      setBulkDeleteError(humanizeError(error));
+      toast.error(humanizeError(error));
+    } finally {
+      setBulkDeleting(false);
+    }
+  }
 
   async function importBulk() {
     if (!bulkFiles.length) return;
@@ -344,6 +438,10 @@ function DDTsPage() {
     page * pageSize,
   );
 
+  const allPageSelected =
+    paginatedRows.length > 0 &&
+    paginatedRows.every((d) => selectedDdtIds.includes(d.id));
+
   const statusCounts = {
     all: rows.length,
     NON_COLLEGATO: rows.filter(
@@ -396,8 +494,7 @@ function DDTsPage() {
           Esporta Excel
         </button>
       </div>
-
-      <section className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+            <section className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
         <div>
           <h2 className="text-xl font-semibold tracking-tight">
             Archivio DDT
@@ -746,13 +843,29 @@ function DDTsPage() {
             </button>
           </div>
         </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D0D5E2] px-4 py-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-xs font-medium text-[#747686]">
+              {filteredRows.length === 0
+                ? "Nessun DDT"
+                : `${filteredRows.length} DDT trovati`}
+            </span>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D0D5E2] px-4 py-3">
-          <span className="text-xs font-medium text-[#747686]">
-            {filteredRows.length === 0
-              ? "Nessun DDT"
-              : `${filteredRows.length} DDT trovati`}
-          </span>
+            {selectedDdtIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkDeleteError("");
+                  setBulkDeleteOpen(true);
+                }}
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-[#BA1A1A] px-4 text-sm font-semibold text-white transition hover:bg-[#93000A]"
+              >
+                <Trash2 className="size-4" />
+                Cancella {selectedDdtIds.length}
+              </button>
+            )}
+          </div>
+
           <span className="text-xs text-[#747686]">
             Pagina {page} di {totalPages}
           </span>
@@ -772,6 +885,19 @@ function DDTsPage() {
               <table className="w-full border-collapse text-left">
                 <thead className="border-b border-[#D0D5E2] bg-[#F0F3FF]">
                   <tr>
+                    <th className="w-10 px-3 py-3 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label="Seleziona tutti i DDT della pagina"
+                        checked={allPageSelected}
+                        disabled={paginatedRows.length === 0}
+                        onChange={(event) =>
+                          togglePageSelection(event.target.checked)
+                        }
+                        className="size-4 cursor-pointer accent-[#0037B0] disabled:cursor-not-allowed"
+                      />
+                    </th>
+
                     <th className="whitespace-nowrap px-4 py-3 text-xs text-[#434655]">
                       {sortHeader("ddt_number", "Numero DDT")}
                     </th>
@@ -809,8 +935,25 @@ function DDTsPage() {
                         targetDdtId === d.id
                           ? "bg-amber-50 ring-1 ring-inset ring-amber-400"
                           : ""
+                      } ${
+                        selectedDdtIds.includes(d.id)
+                          ? "bg-[#F0F3FF]"
+                          : ""
                       }`}
                     >
+                      <td
+                        className="w-10 px-3 py-3.5 text-center"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`Seleziona DDT ${d.ddt_number}`}
+                          checked={selectedDdtIds.includes(d.id)}
+                          onChange={() => toggleDdtSelection(d.id)}
+                          className="size-4 cursor-pointer accent-[#0037B0]"
+                        />
+                      </td>
+
                       <td className="whitespace-nowrap px-4 py-3.5">
                         <span className="font-semibold text-[#0037B0]">
                           DDT {d.ddt_number}
@@ -866,7 +1009,7 @@ function DDTsPage() {
                             type="button"
                             title={`Elimina DDT ${d.ddt_number}`}
                             aria-label={`Elimina DDT ${d.ddt_number}`}
-                            disabled={remove.isPending}
+                            disabled={remove.isPending || bulkDeleting}
                             onClick={() =>
                               setDeleteTarget({
                                 id: d.id,
@@ -884,7 +1027,7 @@ function DDTsPage() {
 
                   {paginatedRows.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="px-4 py-14 text-center">
+                      <td colSpan={9} className="px-4 py-14 text-center">
                         <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
                           <Truck className="size-9 text-[#A1ABC0]" />
                           <p className="font-semibold text-[#121C2C]">
@@ -935,6 +1078,62 @@ function DDTsPage() {
           </>
         )}
       </section>
+            <AlertDialog
+        open={bulkDeleteOpen}
+        onOpenChange={(open) => {
+          if (!bulkDeleting) {
+            setBulkDeleteOpen(open);
+
+            if (!open) {
+              setBulkDeleteError("");
+            }
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Eliminare i DDT selezionati?
+            </AlertDialogTitle>
+
+            <AlertDialogDescription>
+              Stai per eliminare definitivamente{" "}
+              <strong>{selectedDdtIds.length} DDT</strong>.
+              Se i documenti sono collegati a degli ordini, le quantità
+              consegnate verranno ricalcolate.
+              L'operazione non può essere annullata.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          {bulkDeleteError && (
+            <p
+              role="alert"
+              className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+            >
+              {bulkDeleteError}
+            </p>
+          )}
+
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={bulkDeleting}>
+              Annulla
+            </AlertDialogCancel>
+
+            <AlertDialogAction
+              className="bg-[#BA1A1A] text-white hover:bg-[#93000A]"
+              disabled={bulkDeleting || selectedDdtIds.length === 0}
+              onClick={(event) => {
+                event.preventDefault();
+                void deleteSelectedDdts();
+              }}
+            >
+              {bulkDeleting
+                ? "Eliminazione in corso…"
+                : `Elimina ${selectedDdtIds.length} DDT`}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog
         open={Boolean(deleteTarget)}
