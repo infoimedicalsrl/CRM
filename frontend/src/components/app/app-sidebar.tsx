@@ -29,9 +29,9 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
   { to: "/orders", label: "Ordini Clienti", icon: ReceiptText },
+  { to: "/ddts", label: "DDT", icon: Truck },
   { to: "/sales-invoices", label: "Fatture vendita", icon: FileText },
   { to: "/purchase-invoices", label: "Fatture acquisti", icon: FileSpreadsheet },
-  { to: "/ddts", label: "DDT", icon: Truck },
   { to: "/customers", label: "Clienti", icon: Users },
   { to: "/products", label: "Prodotti", icon: Boxes },
   { to: "/analytics", label: "Analisi", icon: BarChart3 },
