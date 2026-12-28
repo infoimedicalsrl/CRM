@@ -98,50 +98,153 @@ def parse_fatturapa(data: bytes) -> dict:
     return {"invoice_number": number, "issue_date": issue_date, "customer_name": customer_name, "customer_vat": customer_vat, "net_amount": net, "vat_amount": vat, "gross_amount": gross, "currency": first_text(root, "Divisa") or "EUR", "warnings": []}
 
 
+
 def parse_pdf(data: bytes) -> dict:
     try:
         with tempfile.NamedTemporaryFile(suffix=".pdf") as tmp:
-            tmp.write(data); tmp.flush()
+            tmp.write(data)
+            tmp.flush()
             reader = PdfReader(tmp.name)
-            text = "\n".join(page.extract_text() or "" for page in reader.pages)
+            text = "\n".join(
+                page.extract_text() or ""
+                for page in reader.pages
+            )
     except Exception as exc:
         raise HTTPException(422, f"PDF non leggibile: {exc}")
+
     if len(text.strip()) < 30:
-        raise HTTPException(422, "Il PDF non contiene testo estraibile (probabile scansione). Usa un PDF testuale oppure inserisci i dati manualmente nella sezione Fatture di vendita.")
+        raise HTTPException(
+            422,
+            "Il PDF non contiene testo estraibile (probabile scansione). "
+            "Usa un PDF testuale oppure inserisci i dati manualmente."
+        )
+
     flat = re.sub(r"[ \t]+", " ", text)
-    number_patterns = [r"(?i)(?:numero\s+fattura|fattura\s*(?:n(?:\.|°|º)?|numero))\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./_-]{0,39})", r"(?i)\bN(?:\.|°|º)\s*Fattura\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./_-]{0,39})"]
-    number = next((m.group(1).strip(".,;") for pat in number_patterns if (m := re.search(pat, flat))), None)
-    date_match = re.search(r"(?i)(?:data\s+(?:fattura|documento)|data|\bdel)\s*[:#\-]?\s*(\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{4}-\d{2}-\d{2})", flat)
+
+    # Il numero deve contenere almeno una cifra.
+    # In questo modo una singola lettera, come "r", non può
+    # essere interpretata come numero fattura.
+    number_patterns = [
+        r"(?i)(?:numero\s+(?:fattura|documento)|"
+        r"fattura\s*(?:n(?:\.|°|º)?|numero)|"
+        r"n(?:\.|°|º)\s*fattura)"
+        r"\s*[:#\-]?\s*"
+        r"([A-Z0-9](?=[A-Z0-9./_-]*\d)[A-Z0-9./_-]{1,39})"
+    ]
+
+    number = None
+
+    for pattern in number_patterns:
+        match = re.search(pattern, flat)
+        if match:
+            candidate = match.group(1).strip(".,;:-")
+            if len(candidate) >= 2 and re.search(r"\d", candidate):
+                number = candidate
+                break
+
+    date_match = re.search(
+        r"(?i)(?:data\s+(?:fattura|documento)|data|\bdel)"
+        r"\s*[:#\-]?\s*"
+        r"(\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{4}-\d{2}-\d{2})",
+        flat
+    )
+
     issue_date = None
+
     if date_match:
         raw = date_match.group(1)
         try:
-            issue_date = date.fromisoformat(raw) if re.match(r"^\d{4}-", raw) else date(*(int(x) for x in raw.replace("/", ".").replace("-", ".").split(".")[::-1]))
+            if re.match(r"^\d{4}-", raw):
+                issue_date = date.fromisoformat(raw)
+            else:
+                issue_date = date(
+                    *(int(x) for x in raw.replace("/", ".").replace("-", ".").split(".")[::-1])
+                )
         except ValueError:
             pass
+
     def amount_for(patterns):
-        for pat in patterns:
-            m = re.search(pat, flat, re.I)
-            if m:
-                raw = m.group(1).replace(".", "").replace(",", ".") if "," in m.group(1) else m.group(1)
-                val = decimal_value(raw)
-                if val is not None: return val
+        for pattern in patterns:
+            match = re.search(pattern, flat, re.I)
+            if match:
+                raw = match.group(1).replace(".", "").replace(",", ".") if "," in match.group(1) else match.group(1)
+                value = decimal_value(raw)
+                if value is not None:
+                    return value
         return None
-    gross = amount_for([r"(?:totale\s+(?:documento|fattura|da\s+pagare)|importo\s+totale)\s*[:€ ]*([0-9][0-9. ]*,[0-9]{2})", r"(?:totale\s+(?:documento|fattura|da\s+pagare)|importo\s+totale)\s*[:€ ]*([0-9]+\.[0-9]{2})"])
-    net = amount_for([r"imponibile\s*(?:totale)?\s*[:€ ]*([0-9][0-9. ]*,[0-9]{2})"])
-    vat = amount_for([r"(?:totale\s+)?IVA\s*[:€ ]*([0-9][0-9. ]*,[0-9]{2})"])
+
+    gross = amount_for([
+        r"(?:totale\s+(?:documento|fattura|da\s+pagare)|importo\s+totale)"
+        r"\s*[:€ ]*([0-9][0-9. ]*,[0-9]{2})",
+        r"(?:totale\s+(?:documento|fattura|da\s+pagare)|importo\s+totale)"
+        r"\s*[:€ ]*([0-9]+\.[0-9]{2})"
+    ])
+
+    net = amount_for([
+        r"imponibile\s*(?:totale)?\s*[:€ ]*([0-9][0-9. ]*,[0-9]{2})"
+    ])
+
+    vat = amount_for([
+        r"(?:totale\s+)?IVA\s*[:€ ]*([0-9][0-9. ]*,[0-9]{2})"
+    ])
+
     customer_name = None
     customer_vat = None
-    vat_match = re.search(r"(?i)(?:P\.?\s*IVA|Partita\s+IVA)\s*[:#]?\s*(IT\s*)?([0-9]{11})", flat)
-    if vat_match: customer_vat = (vat_match.group(1) or "") + vat_match.group(2)
-    # Best-effort PDF extraction only: do not invent a customer name from arbitrary lines.
-    customer_match = re.search(r"(?im)(?:cliente|cessionario(?:/committente)?|destinatario)\s*[:\-]?\s*([^\n]{2,120})", text)
-    if customer_match: customer_name = customer_match.group(1).strip()
-    missing = [label for label, value in [("numero fattura", number), ("data fattura", issue_date), ("cliente", customer_name), ("totale documento", gross)] if value is None]
+
+    vat_match = re.search(
+        r"(?i)(?:P\.?\s*IVA|Partita\s+IVA)\s*[:#]?\s*(IT\s*)?([0-9]{11})",
+        flat
+    )
+
+    if vat_match:
+        customer_vat = (vat_match.group(1) or "") + vat_match.group(2)
+
+    customer_match = re.search(
+        r"(?im)(?:cliente|cessionario(?:/committente)?|destinatario)"
+        r"\s*[:\-]?\s*([^\n]{2,120})",
+        text
+    )
+
+    if customer_match:
+        customer_name = customer_match.group(1).strip()
+
+    missing = [
+        label
+        for label, value in [
+            ("numero fattura", number),
+            ("data fattura", issue_date),
+            ("cliente", customer_name),
+            ("totale documento", gross)
+        ]
+        if value is None
+    ]
+
     if missing:
-        raise HTTPException(422, "Non riesco a identificare con sicurezza " + ", ".join(missing) + " nel PDF. Nessun dato è stato salvato: inserisci i dati manualmente nella sezione Fatture di vendita oppure usa l'XML FatturaPA.")
-    warnings = ["Dati estratti automaticamente da PDF testuale: verifica i campi prima di usarli per la riconciliazione."]
-    return {"invoice_number": number, "issue_date": issue_date, "customer_name": customer_name, "customer_vat": customer_vat, "net_amount": net or Decimal("0.00"), "vat_amount": vat or Decimal("0.00"), "gross_amount": gross, "currency": "EUR", "warnings": warnings}
+        raise HTTPException(
+            422,
+            "Non riesco a identificare con sicurezza "
+            + ", ".join(missing)
+            + " nel PDF. Nessun dato è stato salvato. "
+              "Inserisci i dati manualmente oppure usa l'XML FatturaPA."
+        )
+
+    warnings = [
+        "Dati estratti automaticamente da PDF testuale: "
+        "verifica i campi prima di usarli per la riconciliazione."
+    ]
+
+    return {
+        "invoice_number": number,
+        "issue_date": issue_date,
+        "customer_name": customer_name,
+        "customer_vat": customer_vat,
+        "net_amount": net or Decimal("0.00"),
+        "vat_amount": vat or Decimal("0.00"),
+        "gross_amount": gross,
+        "currency": "EUR",
+        "warnings": warnings
+    }
+
 
 
 def serialize(invoice: SalesInvoice, linked_movements: list[BankMovement] | None = None, statement_rows: list[CustomerStatementRow] | None = None):
