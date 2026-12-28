@@ -1,4 +1,3 @@
-
 import { useMemo, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -121,6 +120,11 @@ function OrdersPage() {
   const [deleteTarget, setDeleteTarget] = useState<Order | null>(null);
   const [editTarget, setEditTarget] = useState<Order | null>(null);
 
+  // Stato eliminazione multipla
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkDeleteError, setBulkDeleteError] = useState("");
+
   const [importBusy, setImportBusy] = useState(false);
   const [importMessage, setImportMessage] = useState("");
   const [importError, setImportError] = useState("");
@@ -166,6 +170,58 @@ function OrdersPage() {
       ]);
     },
   });
+
+  // Eliminazione multipla degli ordini selezionati.
+  // Se un ordine non viene eliminato, resta selezionato per consentire
+  // un nuovo tentativo senza perdere la selezione degli altri ordini.
+  async function deleteSelectedOrders() {
+    if (selectedOrders.length === 0 || bulkDeleting) return;
+
+    const idsToDelete = [...selectedOrders];
+
+    setBulkDeleting(true);
+    setBulkDeleteError("");
+
+    const failedIds: number[] = [];
+    let firstError: unknown = null;
+
+    try {
+      for (const id of idsToDelete) {
+        try {
+          await deleteOrder(id);
+        } catch (error) {
+          failedIds.push(id);
+
+          if (!firstError) {
+            firstError = error;
+          }
+        }
+      }
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["orders"] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["products"] }),
+        queryClient.invalidateQueries({ queryKey: ["customers"] }),
+        queryClient.invalidateQueries({ queryKey: ["analytics"] }),
+      ]);
+
+      if (failedIds.length > 0) {
+        setSelectedOrders(failedIds);
+        setBulkDeleteError(
+          `${idsToDelete.length - failedIds.length} ordini eliminati correttamente. ${failedIds.length} non sono stati eliminati. ${firstError ? humanizeError(firstError) : "Riprova."}`,
+        );
+      } else {
+        setSelectedOrders([]);
+        setBulkDeleteOpen(false);
+        setBulkDeleteError("");
+      }
+    } catch (error) {
+      setBulkDeleteError(humanizeError(error));
+    } finally {
+      setBulkDeleting(false);
+    }
+  }
 
   async function handleOrderFiles(files: File[]) {
     if (!files.length) return;
@@ -313,8 +369,7 @@ function OrdersPage() {
         : [...current, id],
     );
   }
-
-  function toggleVisibleOrders() {
+    function toggleVisibleOrders() {
     if (allVisibleSelected) {
       const visibleIds = visibleOrders.map((order) => order.id);
 
@@ -599,8 +654,7 @@ function OrdersPage() {
             </div>
           </article>
         </section>
-
-        {/* Barra stati, filtri e tabella */}
+                {/* Barra stati, filtri e tabella */}
 
         <section className="flex flex-col rounded-md border border-[#D0D5E2] bg-white">
           {/* Schede stato e azione multipla */}
@@ -649,7 +703,7 @@ function OrdersPage() {
                 </button>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs leading-4 tracking-[0.1px] text-[#434655]">
                   {selectedOrders.length === 0
                     ? "Nessun ordine selezionato"
@@ -672,6 +726,24 @@ function OrdersPage() {
                   />
                   Genera DDT
                 </button>
+
+                {selectedOrders.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkDeleteError("");
+                      setBulkDeleteOpen(true);
+                    }}
+                    disabled={bulkDeleting}
+                    className="inline-flex items-center gap-1.5 rounded border border-[#BA1A1A] bg-[#BA1A1A] px-3 py-1.5 text-[13px] font-medium leading-[18px] text-white transition duration-150 hover:bg-[#93000A] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <MaterialIcon
+                      name="delete"
+                      className="text-[16px]"
+                    />
+                    Cancella {selectedOrders.length}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -934,8 +1006,7 @@ function OrdersPage() {
                             {status.label}
                           </span>
                         </td>
-
-                        <td
+                                                <td
                           className="py-3.5 pl-3 pr-4"
                           onClick={(event) => event.stopPropagation()}
                         >
@@ -1114,7 +1185,71 @@ function OrdersPage() {
           </AlertDialog>
         )}
 
-        {/* Conferma eliminazione */}
+        {/* Conferma eliminazione multipla */}
+
+        <AlertDialog
+          open={bulkDeleteOpen}
+          onOpenChange={(open) => {
+            if (!bulkDeleting) {
+              setBulkDeleteOpen(open);
+
+              if (!open) {
+                setBulkDeleteError("");
+              }
+            }
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                Eliminare gli ordini selezionati?
+              </AlertDialogTitle>
+
+              <AlertDialogDescription>
+                Stai per eliminare definitivamente{" "}
+                <strong>
+                  {selectedOrders.length}{" "}
+                  {selectedOrders.length === 1 ? "ordine" : "ordini"}
+                </strong>{" "}
+                dal database. Gli ordini eliminati non compariranno più
+                nelle analisi. Gli XML originali non vengono modificati.
+                Questa operazione non può essere annullata.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+
+            {bulkDeleteError && (
+              <div
+                role="alert"
+                className="rounded border border-[#FFDAD6] bg-[#FFF0EE] px-3 py-2 text-sm text-[#BA1A1A]"
+              >
+                {bulkDeleteError}
+              </div>
+            )}
+
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={bulkDeleting}>
+                Annulla
+              </AlertDialogCancel>
+
+              <AlertDialogAction
+                className="bg-[#BA1A1A] text-white hover:bg-[#93000A] disabled:opacity-60"
+                disabled={bulkDeleting || selectedOrders.length === 0}
+                onClick={(event) => {
+                  event.preventDefault();
+                  void deleteSelectedOrders();
+                }}
+              >
+                {bulkDeleting
+                  ? "Eliminazione…"
+                  : `Elimina ${selectedOrders.length} ${
+                      selectedOrders.length === 1 ? "ordine" : "ordini"
+                    }`}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        {/* Conferma eliminazione singola */}
 
         <AlertDialog
           open={Boolean(deleteTarget)}
