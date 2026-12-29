@@ -910,9 +910,7 @@ function DDTsPage() {
                     <th className="whitespace-nowrap px-2.5 py-3 text-xs text-[#434655]">
                       {sortHeader("order_number", "Ordine / Riferimento")}
                     </th>
-                    <th className="whitespace-nowrap px-2.5 py-3 text-right text-xs text-[#434655]">
-                      {sortHeader("line_count", "Righe")}
-                    </th>
+                  
                     <th className="whitespace-nowrap px-2.5 py-3 text-right text-xs text-[#434655]">
                       {sortHeader("quantity", "Quantità")}
                     </th>
@@ -1025,7 +1023,7 @@ function DDTsPage() {
 
                   {paginatedRows.length === 0 && (
                     <tr>
-                     <td colSpan={8}
+                    <td colSpan={8} className="px-4 py-14 text-center">
                         <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
                           <Truck className="size-9 text-[#A1ABC0]" />
                           <p className="font-semibold text-[#121C2C]">
