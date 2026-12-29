@@ -424,19 +424,42 @@ def delete_order(order_id: int, db: Session = Depends(get_db)):
         raise HTTPException(404, "Ordine non trovato")
 
     product_ids = [line.product_id for line in order.lines]
+
     db.delete(order)
     db.flush()
 
-    # Products exist only as a catalog derived from imported orders. Remove
-    # entries that became orphaned after deleting the order.
+    # Elimina dal catalogo soltanto i prodotti realmente inutilizzati.
+    # I codici alternativi e i riferimenti dei DDT devono essere preservati.
     for product_id in set(product_ids):
-        still_used = db.scalar(select(OrderLine.id).where(OrderLine.product_id == product_id).limit(1))
-        if still_used is None:
+        still_used_in_orders = db.scalar(
+            select(OrderLine.id)
+            .where(OrderLine.product_id == product_id)
+            .limit(1)
+        )
+
+        still_used_in_ddt = db.scalar(
+            select(DeliveryNoteLine.id)
+            .where(DeliveryNoteLine.product_id == product_id)
+            .limit(1)
+        )
+
+        has_code_variants = db.scalar(
+            select(ProductCodeVariant.id)
+            .where(ProductCodeVariant.product_id == product_id)
+            .limit(1)
+        )
+
+        if (
+            still_used_in_orders is None
+            and still_used_in_ddt is None
+            and has_code_variants is None
+        ):
             product = db.get(Product, product_id)
             if product:
                 db.delete(product)
 
     db.commit()
+
     return {"status": "deleted", "id": order_id}
 
 
