@@ -65,7 +65,7 @@ def _normalized_product_expr():
     return func.upper(func.replace(Product.supplier_product_code, " ", ""))
 
 
-```python
+
 def _get_order_status(db: Session, order_id: int) -> str:
     """
     Get order delivery status without the full summary.
@@ -130,7 +130,7 @@ def _get_order_status(db: Session, order_id: int) -> str:
         return "PARZIALE"
     else:
         return "DA_EVADERE"
-```
+
 
 
 def _product_code_filter(code: str):
