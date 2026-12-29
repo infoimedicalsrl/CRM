@@ -1130,7 +1130,6 @@ function OrdersPage() {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
-      </main>
     </>
   );
 }
