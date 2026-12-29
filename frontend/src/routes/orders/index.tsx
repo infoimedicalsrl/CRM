@@ -1,23 +1,15 @@
 import { useMemo, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Search,
-  Upload,
-  X,
-  ReceiptText,
-  ChartNoAxesCombined,
-  Truck,
-  Package,
-  Pencil,
-  Trash2,
-  ChevronLeft,
-  ChevronRight,
-  type LucideIcon,
-} from "lucide-react";
+import { Archive, FileUp, Pencil, RotateCcw, Trash2, Upload, X, ReceiptText, FileSpreadsheet } from "lucide-react";
+import { PageHeader } from "@/components/app/page-header";
 import { ExportMenu } from "@/components/app/export-menu";
-import { OrderEditDialog } from "@/components/app/order-edit-dialog";
-
+import { SearchInput } from "@/components/app/search-input";
+import { DateRangeFilter } from "@/components/app/date-range-filter";
+import { ComboboxFilter } from "@/components/app/combobox-filter";
+import { DataTable, type DataTableColumn } from "@/components/app/data-table";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,95 +20,21 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-
-import { Button } from "@/components/ui/button";
-
-import {
-  deleteOrder,
-  getOrder,
-  getOrders,
-} from "@/services/orders";
-
-import {
-  apiPostForm,
-  humanizeError,
-  postFilesInBatches,
-} from "@/services/api";
-
+import { deleteOrder, getOrders } from "@/services/orders";
+import { apiPostForm, postFilesInBatches } from "@/services/api";
 import { getCustomers } from "@/services/customers";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { humanizeError } from "@/services/api";
 import type { Order } from "@/types";
 
-const PAGE_SIZE = 10;
-
-type OrderTab = "all" | "open" | "closed";
-
-const materialIconMap: Record<string, LucideIcon> = {
-  search: Search,
-  upload_file: Upload,
-  close: X,
-  receipt_long: ReceiptText,
-  analytics: ChartNoAxesCombined,
-  local_shipping: Truck,
-  inventory_2: Package,
-  edit: Pencil,
-  delete: Trash2,
-  chevron_left: ChevronLeft,
-  chevron_right: ChevronRight,
-};
-
-function MaterialIcon({
-  name,
-  className = "",
-}: {
-  name: string;
-  className?: string;
-}) {
-  const Icon = materialIconMap[name] ?? Search;
-
-  return (
-    <Icon
-      aria-hidden="true"
-      className={`inline-block h-[1em] w-[1em] shrink-0 ${className}`}
-      strokeWidth={2}
-    />
-  );
-}
-
-function getStatusConfig(status?: string) {
-  if (status === "EVASO") {
-    return {
-      label: "Evaso",
-      className: "bg-[#99EFE5] text-[#00201D]",
-    };
-  }
-
-  if (status === "PARZIALE") {
-    return {
-      label: "Parzialmente evaso",
-      className: "bg-[#FFDCC3] text-[#2F1500]",
-    };
-  }
-
-  return {
-    label: "Da evadere",
-    className: "bg-[#FFDCC3] text-[#2F1500]",
-  };
-}
+export const Route = createFileRoute("/orders/")({ component: OrdersPage });
 
 function OrdersPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-
   const [search, setSearch] = useState("");
-  const [customerId, setCustomerId] = useState("");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
-
-  const [activeTab, setActiveTab] = useState<OrderTab>("all");
-  const [page, setPage] = useState(1);
-
-  const [selectedOrders, setSelectedOrders] = useState<number[]>([]);
+  const [customerId, setCustomerId] = useState<string | undefined>();
+  const [range, setRange] = useState<{ from?: string; to?: string }>({});
   const [deleteTarget, setDeleteTarget] = useState<Order | null>(null);
   const [editTarget, setEditTarget] = useState<Order | null>(null);
 
@@ -135,32 +53,17 @@ function OrdersPage() {
     staleTime: 60_000,
   });
 
+  const customers = useQuery({ queryKey: ["customers"], queryFn: () => getCustomers(), staleTime: 60_000 });
   const query = useQuery({
-    queryKey: ["orders", search, customerId, dateFrom, dateTo],
-    queryFn: () =>
-      getOrders({
-        search,
-        customerId: customerId || undefined,
-        from: dateFrom || undefined,
-        to: dateTo || undefined,
-      }),
-    retry: false,
-  });
-
-  const editQuery = useQuery({
-    queryKey: ["orders", editTarget?.id, "edit"],
-    queryFn: () => getOrder(String(editTarget!.id)),
-    enabled: Boolean(editTarget),
+    queryKey: ["orders", search, customerId, range.from, range.to],
+    queryFn: () => getOrders({ search, customerId, from: range.from, to: range.to }),
     retry: false,
   });
 
   const remove = useMutation({
     mutationFn: (id: number) => deleteOrder(id),
-
     onSuccess: async () => {
       setDeleteTarget(null);
-      setSelectedOrders([]);
-
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["orders"] }),
         queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
@@ -230,42 +133,17 @@ function OrdersPage() {
     setImportError("");
     setImportMessage("");
 
-    try {
-      if (
-        files.length === 1 &&
-        files[0].name.toLowerCase().endsWith(".xml")
-      ) {
-        const formData = new FormData();
-        formData.append("file", files[0]);
+  async function importBulk(){if(!bulkFiles.length)return;setImportBusy(true);setImportError("");setImportMessage("");try{const r=await postFilesInBatches("/api/imports/upload-multiple",bulkFiles);setImportMessage(r.message);setBulkFiles([]);await Promise.all([queryClient.invalidateQueries({queryKey:["orders"]}),queryClient.invalidateQueries({queryKey:["dashboard"]}),queryClient.invalidateQueries({queryKey:["customers"]}),queryClient.invalidateQueries({queryKey:["products"]}),queryClient.invalidateQueries({queryKey:["analytics"]})])}catch(e){setImportError(humanizeError(e))}finally{setImportBusy(false)}}
 
-        const result = await apiPostForm<{ order_number: string }>(
-          "/api/imports/upload",
-          formData,
-        );
-
-        setImportMessage(
-          `Ordine ${result.order_number} importato correttamente.`,
-        );
-      } else {
-        const result = await postFilesInBatches(
-          "/api/imports/upload-multiple",
-          files,
-        );
-
-        setImportMessage(result.message);
-      }
-
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["orders"] }),
-        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
-        queryClient.invalidateQueries({ queryKey: ["customers"] }),
-        queryClient.invalidateQueries({ queryKey: ["products"] }),
-        queryClient.invalidateQueries({ queryKey: ["analytics"] }),
-      ]);
-    } catch (error) {
-      setImportError(humanizeError(error));
-    } finally {
-      setImportBusy(false);
+  function getStatusConfig(status?: string) {
+    switch (status) {
+      case "EVASO":
+        return { label: "Evaso", color: "bg-emerald-500", text: "text-emerald-500" };
+      case "PARZIALE":
+        return { label: "Parziale", color: "bg-amber-500", text: "text-amber-500" };
+      case "DA_EVADERE":
+      default:
+        return { label: "Da evadere", color: "bg-red-500", text: "text-red-500" };
     }
   }
 
@@ -417,101 +295,64 @@ function OrdersPage() {
     setSelectedOrders([]);
   }
 
-  function goToPage(nextPage: number) {
-    setPage(nextPage);
-    setSelectedOrders([]);
-  }
+  const hasFilters = Boolean(search || customerId || range.from || range.to);
 
   return (
-    <>
-      <style>
-        {`
-          @import url('https://fonts.googleapis.com/css2?family=Alata&family=Instrument+Sans:wght@400;500;600;700&family=Red+Hat+Mono:wght@400;500&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap');
+    <div className="space-y-6">
+      <PageHeader title="Ordini Clienti" subtitle="Consulta, filtra e gestisci gli ordini Peppol importati nel sistema." actions={<ExportMenu path="/api/exports/orders" params={{search,customer_id:customerId,date_from:range.from,date_to:range.to}}/>} />
+      <input id="orders-card-file" type="file" accept=".xml,.zip,application/zip,application/xml,text/xml" multiple className="hidden" disabled={importBusy} onChange={e=>void handleOrderFiles(Array.from(e.target.files??[]))}/>
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <article className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2 text-sm font-medium text-muted-foreground"><ReceiptText className="size-4"/>Totale ordini</div><div className="mt-3 text-3xl font-semibold tracking-tight">{formatCurrency((query.data??[]).reduce((sum,o)=>sum+(o.total_amount??0),0))}</div><p className="mt-2 text-sm text-muted-foreground">Somma degli ordini secondo i filtri attivi</p></article>
+        <article className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2 text-sm font-medium text-muted-foreground"><FileSpreadsheet className="size-4"/>Ordini visualizzati</div><div className="mt-3 text-3xl font-semibold tracking-tight">{(query.data??[]).length}</div><p className="mt-2 text-sm text-muted-foreground">Numero di ordini mostrati</p></article>
+        <article className="rounded-xl border bg-card p-5"><div className="text-sm font-medium text-muted-foreground">Importa un Ordine</div><button type="button" disabled={importBusy} onClick={()=>document.getElementById("orders-card-file")?.click()} className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50"><FileUp className="size-4"/>{importBusy?"Importazione…":"Scegli file"}</button><p className="mt-2 text-xs text-muted-foreground">Seleziona un singolo XML, più file XML oppure un archivio ZIP con più ordini.</p></article>
+      </section>
+      {importMessage&&<p role="status" className="rounded-md bg-muted p-3 text-sm">{importMessage}</p>}{importError&&<p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{importError}</p>}
 
-          .material-symbols-outlined {
-            font-family: 'Material Symbols Outlined' !important;
-            font-weight: 400;
-            font-style: normal;
-            font-size: 1em;
-            line-height: 1 !important;
-            letter-spacing: normal;
-            text-transform: none;
-            display: inline-block;
-            white-space: nowrap;
-            word-wrap: normal;
-            direction: ltr;
-            font-feature-settings: 'liga';
-            -webkit-font-feature-settings: 'liga';
-            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
-            -webkit-font-smoothing: antialiased;
-            vertical-align: middle;
-          }
-
-          .orders-reference-page {
-            font-family: 'Instrument Sans', sans-serif;
-          }
-
-          .orders-reference-page .orders-display-font {
-            font-family: 'Alata', sans-serif;
-          }
-
-          .orders-reference-page .orders-mono-font {
-            font-family: 'Red Hat Mono', monospace;
-          }
-        `}
-      </style>
-
-      <main className="orders-reference-page mx-auto flex w-full max-w-[1440px] flex-col gap-6 p-6 text-[#121C2C]">
-        {/* Intestazione pagina */}
-
-        <section className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-          <div className="flex flex-col gap-1">
-            <h1 className="orders-display-font text-[28px] font-normal leading-9 tracking-[-0.25px] text-[#121C2C]">
-              Ordini Clienti
-            </h1>
-
-            <p className="text-sm leading-5 text-[#434655]">
-              Consulta, filtra e trasforma in DDT o fattura gli ordini Peppol
-              importati
-            </p>
+      {importOpen&&<div className="fixed inset-0 z-50 bg-black/40" onClick={()=>setImportOpen(false)}><aside role="dialog" aria-modal="true" aria-label="Importazione ordini" onClick={e=>e.stopPropagation()} className="absolute right-0 top-0 h-full w-full max-w-xl overflow-y-auto border-l bg-background p-5 shadow-xl"><div className="mb-5 flex items-center justify-between"><div><h2 className="text-lg font-semibold">Importa ordini</h2><p className="text-sm text-muted-foreground">Importazione singola XML oppure massiva XML/ZIP, con le funzioni già presenti nella sezione Importazioni.</p></div><button aria-label="Chiudi" onClick={()=>setImportOpen(false)} className="rounded-md p-2 hover:bg-muted"><X className="size-5"/></button></div>{importError&&<p role="alert" className="mb-3 rounded-md border border-destructive/40 p-3 text-sm text-destructive">{importError}</p>}{importMessage&&<p role="status" className="mb-3 rounded-md bg-muted p-3 text-sm">{importMessage}</p>}<div className="space-y-3"><section className="rounded-xl border bg-card p-4 space-y-3"><h3 className="flex items-center gap-2 font-semibold"><FileUp className="size-4"/>Singolo XML</h3><input type="file" accept=".xml,text/xml,application/xml" onChange={e=>setSingleFile(e.target.files?.[0]??null)} className="block w-full text-sm"/><Button disabled={!singleFile||importBusy} onClick={()=>void importSingle()}>{importBusy?"Importazione…":"Importa ordine"}</Button></section><section className="rounded-xl border bg-card p-4 space-y-3"><h3 className="flex items-center gap-2 font-semibold"><Archive className="size-4"/>Importazione massiva XML / ZIP</h3><p className="text-sm text-muted-foreground">Seleziona più XML oppure un archivio ZIP contenente gli ordini.</p><input type="file" multiple accept=".xml,.zip,application/zip,application/xml,text/xml" onChange={e=>setBulkFiles(Array.from(e.target.files??[]))} className="block w-full text-sm"/><p className="text-xs text-muted-foreground">{bulkFiles.length?`${bulkFiles.length} file selezionati`:"Nessun file selezionato"}</p><Button disabled={!bulkFiles.length||importBusy} onClick={()=>void importBulk()}>{importBusy?"Importazione in corso…":"Importa file selezionati"}</Button></section></div></aside></div>}
+      <Card>
+        <CardContent className="flex flex-wrap items-end gap-4 py-4">
+          <div className="min-w-[260px] flex-1">
+            <SearchInput value={search} onChange={setSearch} placeholder="Cerca numero ordine, cliente o P.IVA…" />
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <ExportMenu
-              path="/api/exports/orders"
-              params={{
-                search,
-                customer_id: customerId || undefined,
-                date_from: dateFrom || undefined,
-                date_to: dateTo || undefined,
-              }}
-            />
-
+          <ComboboxFilter
+            label="Cliente"
+            placeholder="Tutti i clienti"
+            searchPlaceholder="Cerca cliente…"
+            value={customerId}
+            onChange={setCustomerId}
+            options={(customers.data ?? []).map((customer) => ({
+              value: String(customer.id),
+              label: customer.name,
+              hint: customer.vat_number ?? undefined,
+            }))}
+          />
+          <DateRangeFilter from={range.from} to={range.to} onChange={setRange} idPrefix="orders" />
+          {hasFilters && (
             <Button
-              type="button"
-              disabled={importBusy}
-              onClick={() =>
-                document.getElementById("orders-import-input")?.click()
-              }
-              className="inline-flex h-10 items-center justify-center gap-2 rounded bg-[#0037B0] px-4 text-[13px] font-medium text-white transition hover:opacity-90 disabled:opacity-60"
+              variant="ghost"
+              onClick={() => {
+                setSearch("");
+                setCustomerId(undefined);
+                setRange({});
+              }}
             >
-              <MaterialIcon name="upload_file" className="text-[18px]" />
-              {importBusy ? "Importazione…" : "Importa XML / ZIP"}
+              <RotateCcw className="size-4" /> Reset
             </Button>
-          </div>
-        </section>
+          )}
+        </CardContent>
+      </Card>
 
-        <input
-          id="orders-import-input"
-          type="file"
-          accept=".xml,.zip,application/zip,application/xml,text/xml"
-          multiple
-          className="hidden"
-          disabled={importBusy}
-          onChange={(event) => {
-            void handleOrderFiles(Array.from(event.target.files ?? []));
-            event.target.value = "";
-          }}
+      <Card>
+        <DataTable
+          columns={columns}
+          rows={query.data}
+          isLoading={query.isLoading}
+          isError={query.isError}
+          onRetry={() => query.refetch()}
+          onRowClick={(o) => navigate({ to: "/orders/$id", params: { id: String(o.id) } })}
+          emptyTitle="Nessun ordine trovato"
+          getRowId={(o) => String(o.id)}
+          defaultSortKey="date"
         />
 
         {importMessage && (
@@ -1293,7 +1134,3 @@ function OrdersPage() {
     </>
   );
 }
-
-export const Route = createFileRoute("/orders/")({
-  component: OrdersPage,
-});

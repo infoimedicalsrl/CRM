@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import hashlib
@@ -15,7 +14,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 from pypdf import PdfReader
 from openpyxl import load_workbook
 
@@ -252,74 +251,14 @@ def serialize(invoice: SalesInvoice, linked_movements: list[BankMovement] | None
 
 
 @router.get("")
-def list_sales_invoices(
-    search: Optional[str] = None,
-    status: Optional[str] = None,
-    db: Session = Depends(get_db),
-):
+def list_sales_invoices(search: Optional[str] = None, status: Optional[str] = None, db: Session = Depends(get_db)):
     q = select(SalesInvoice)
-
     if search:
         term = f"%{search.strip()}%"
-        q = q.where(
-            or_(
-                SalesInvoice.invoice_number.ilike(term),
-                SalesInvoice.customer_name.ilike(term),
-                SalesInvoice.customer_vat.ilike(term),
-            )
-        )
-
-    if status:
-        q = q.where(SalesInvoice.status == status)
-
-    rows = list(
-        db.scalars(
-            q.order_by(
-                SalesInvoice.issue_date.desc(),
-                SalesInvoice.id.desc(),
-            )
-        ).all()
-    )
-
-    if not rows:
-        return []
-
-    invoice_ids = [invoice.id for invoice in rows]
-
-    # Carica tutti i movimenti bancari in un'unica interrogazione.
-    movements = db.scalars(
-        select(BankMovement)
-        .where(BankMovement.linked_sales_invoice_id.in_(invoice_ids))
-        .order_by(BankMovement.booking_date.desc())
-    ).all()
-
-    movements_by_invoice = {}
-    for movement in movements:
-        movements_by_invoice.setdefault(
-            movement.linked_sales_invoice_id, []
-        ).append(movement)
-
-    # Carica tutte le righe degli estratti conto in un'unica interrogazione.
-    statement_rows = db.scalars(
-        select(CustomerStatementRow)
-        .where(CustomerStatementRow.invoice_id.in_(invoice_ids))
-        .order_by(CustomerStatementRow.row_date.desc())
-    ).all()
-
-    statements_by_invoice = {}
-    for statement in statement_rows:
-        statements_by_invoice.setdefault(
-            statement.invoice_id, []
-        ).append(statement)
-
-    return [
-        serialize(
-            invoice,
-            movements_by_invoice.get(invoice.id, []),
-            statements_by_invoice.get(invoice.id, []),
-        )
-        for invoice in rows
-    ]
+        q = q.where(or_(SalesInvoice.invoice_number.ilike(term), SalesInvoice.customer_name.ilike(term), SalesInvoice.customer_vat.ilike(term)))
+    if status: q = q.where(SalesInvoice.status == status)
+    rows = list(db.scalars(q.order_by(SalesInvoice.issue_date.desc(), SalesInvoice.id.desc())).all())
+    return [serialize(x, list(db.scalars(select(BankMovement).where(BankMovement.linked_sales_invoice_id == x.id)).all()), list(db.scalars(select(CustomerStatementRow).where(CustomerStatementRow.invoice_id == x.id).order_by(CustomerStatementRow.row_date.desc())).all())) for x in rows]
 
 
 class SalesInvoiceUpdate(BaseModel):
@@ -339,187 +278,21 @@ def get_sales_invoice(invoice_id: int, db: Session = Depends(get_db)):
     invoice = db.get(SalesInvoice, invoice_id)
     if not invoice:
         raise HTTPException(404, "Fattura non trovata.")
-
-    movements = list(
-        db.scalars(
-            select(BankMovement)
-            .where(BankMovement.linked_sales_invoice_id == invoice_id)
-            .order_by(BankMovement.booking_date.desc())
-        ).all()
-    )
-    statement_rows = list(
-        db.scalars(
-            select(CustomerStatementRow)
-            .where(CustomerStatementRow.invoice_id == invoice_id)
-            .order_by(CustomerStatementRow.row_date.desc())
-        ).all()
-    )
-
+    movements = list(db.scalars(select(BankMovement).where(BankMovement.linked_sales_invoice_id == invoice_id).order_by(BankMovement.booking_date.desc())).all())
+    statement_rows = list(db.scalars(select(CustomerStatementRow).where(CustomerStatementRow.invoice_id == invoice_id).order_by(CustomerStatementRow.row_date.desc())).all())
     result = serialize(invoice, movements, statement_rows)
     customer = None
-
     if invoice.customer_vat:
         vat = invoice.customer_vat.replace("IT", "").replace(" ", "")
-        customer = db.scalar(
-            select(Customer).where(Customer.vat_number.ilike(f"%{vat}%"))
-        ) if vat else None
-
+        customer = db.scalar(select(Customer).where(Customer.vat_number.ilike(f"%{vat}%"))) if vat else None
     if customer is None:
-        customer = db.scalar(
-            select(Customer).where(
-                Customer.name.ilike(invoice.customer_name.strip())
-            )
-        )
-
+        customer = db.scalar(select(Customer).where(Customer.name.ilike(invoice.customer_name.strip())))
     ddt_rows = []
     if customer:
-        ddt_rows = db.scalars(
-            select(DeliveryNote)
-            .options(joinedload(DeliveryNote.order))
-            .where(DeliveryNote.customer_id == customer.id)
-            .order_by(DeliveryNote.ddt_date.desc())
-            .limit(100)
-        ).all()
-
-    result["linked_ddts"] = [
-        {
-            "id": d.id,
-            "ddt_number": d.ddt_number,
-            "ddt_date": d.ddt_date.isoformat(),
-            "source_filename": d.source_filename,
-            "status": d.status,
-            "order_reference": d.order_reference,
-            "order_number": d.order.order_number if d.order else None,
-        }
-        for d in ddt_rows
-    ]
-    result["source_document_available"] = bool(
-        invoice.source_filename
-        and invoice.source_filename != "Inserimento manuale"
-    )
+        ddt_rows = db.scalars(select(DeliveryNote).where(DeliveryNote.customer_id == customer.id).order_by(DeliveryNote.ddt_date.desc()).limit(100)).all()
+    result["linked_ddts"] = [{"id": d.id, "ddt_number": d.ddt_number, "ddt_date": d.ddt_date.isoformat(), "source_filename": d.source_filename, "status": d.status, "order_reference": d.order_reference, "order_number": d.order.order_number if d.order else None} for d in ddt_rows]
+    result["source_document_available"] = bool(invoice.source_filename and invoice.source_filename != "Inserimento manuale")
     return result
-
-
-class BulkDeleteSalesInvoices(BaseModel):
-    invoice_ids: list[int] = Field(min_length=1)
-
-
-@router.post("/bulk-delete")
-def bulk_delete_sales_invoices(
-    payload: BulkDeleteSalesInvoices,
-    db: Session = Depends(get_db),
-):
-    invoice_ids = list(dict.fromkeys(payload.invoice_ids))
-
-    try:
-        invoices = list(
-            db.scalars(
-                select(SalesInvoice).where(
-                    SalesInvoice.id.in_(invoice_ids)
-                )
-            ).all()
-        )
-
-        if len(invoices) != len(invoice_ids):
-            raise HTTPException(
-                404,
-                "Una o più fatture selezionate non sono state trovate.",
-            )
-
-        movements = list(
-            db.scalars(
-                select(BankMovement).where(
-                    BankMovement.linked_sales_invoice_id.in_(invoice_ids)
-                )
-            ).all()
-        )
-
-        statement_rows = list(
-            db.scalars(
-                select(CustomerStatementRow).where(
-                    CustomerStatementRow.invoice_id.in_(invoice_ids)
-                )
-            ).all()
-        )
-
-        for movement in movements:
-            movement.linked_sales_invoice_id = None
-
-        for statement_row in statement_rows:
-            statement_row.invoice_id = None
-
-        db.flush()
-
-        for invoice in invoices:
-            db.delete(invoice)
-
-        db.commit()
-
-        return {
-            "deleted": True,
-            "deleted_count": len(invoices),
-            "deleted_invoice_ids": invoice_ids,
-            "unlinked_movements": len(movements),
-            "unlinked_statement_rows": len(statement_rows),
-        }
-
-    except Exception:
-        db.rollback()
-        raise
-
-@router.delete("/{invoice_id}")
-def delete_sales_invoice(
-    invoice_id: int,
-    db: Session = Depends(get_db),
-):
-    invoice = db.get(SalesInvoice, invoice_id)
-
-    if not invoice:
-        raise HTTPException(404, "Fattura non trovata.")
-
-    try:
-        # Recupera i movimenti bancari collegati alla fattura.
-        movements = list(
-            db.scalars(
-                select(BankMovement).where(
-                    BankMovement.linked_sales_invoice_id == invoice_id
-                )
-            ).all()
-        )
-
-        # Recupera le righe dell'estratto conto collegate.
-        statement_rows = list(
-            db.scalars(
-                select(CustomerStatementRow).where(
-                    CustomerStatementRow.invoice_id == invoice_id
-                )
-            ).all()
-        )
-
-        # Scollega i movimenti senza eliminarli dall'archivio.
-        for movement in movements:
-            movement.linked_sales_invoice_id = None
-
-        # Scollega le righe dell'estratto conto senza eliminarle.
-        for statement_row in statement_rows:
-            statement_row.invoice_id = None
-
-        # Salva gli scollegamenti prima di eliminare la fattura.
-        db.flush()
-        db.delete(invoice)
-        db.commit()
-
-        return {
-            "deleted": True,
-            "invoice_id": invoice_id,
-            "unlinked_movements": len(movements),
-            "unlinked_statement_rows": len(statement_rows),
-        }
-
-    except Exception:
-        db.rollback()
-        raise
-
 
 
 @router.patch("/{invoice_id}")

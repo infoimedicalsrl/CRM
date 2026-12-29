@@ -1,27 +1,15 @@
-
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  ArrowRight,
-  CheckCircle2,
-  Clock3,
-  FileText,
-  Pencil,
-  RotateCcw,
-  Trash2,
-  Truck,
-  Package,
-  ReceiptText,
-  FileCode2,
-} from "lucide-react";
-
+import { ArrowLeft, Pencil, Trash2, RotateCcw, Truck } from "lucide-react";
+import { PageHeader } from "@/components/app/page-header";
+import { DataTable, type DataTableColumn } from "@/components/app/data-table";
+import { ProductCodeBadge, ZeroValueBadge } from "@/components/app/badges";
 import { OrderEditDialog } from "@/components/app/order-edit-dialog";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,439 +20,85 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-
-import {
-  deleteOrder,
-  getOrder,
-  getRestorePreview,
-  restoreOrder,
-  updateOrderDeliveryLine,
-} from "@/services/orders";
-
+import { deleteOrder, getOrder, getRestorePreview, restoreOrder, updateOrderDeliveryLine } from "@/services/orders";
 import { humanizeError } from "@/services/api";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 import type { OrderLine } from "@/types";
 
-export const Route = createFileRoute("/orders/$id")({
-  component: OrderDetailPage,
-});
-
-const C = {
-  background: "#F4F6FB",
-  surface: "#FFFFFF",
-  surfaceLow: "#F0F3FF",
-  surfaceContainer: "#E7EEFF",
-  text: "#121C2C",
-  muted: "#434655",
-  outline: "#D0D5E2",
-  primary: "#0037B0",
-  primaryContainer: "#DCE1FF",
-  secondary: "#006A63",
-  secondaryContainer: "#99EFE5",
-  tertiary: "#6B3700",
-  tertiaryContainer: "#FFDCC3",
-  error: "#BA1A1A",
-  errorContainer: "#FFDAD6",
-};
-
-const labelStyle: React.CSSProperties = {
-  display: "block",
-  color: C.muted,
-  fontSize: 11,
-  lineHeight: "14px",
-  fontWeight: 500,
-  letterSpacing: "0.2px",
-};
-
-const valueStyle: React.CSSProperties = {
-  color: C.text,
-  fontSize: 14,
-  lineHeight: "20px",
-};
-
-const cardStyle: React.CSSProperties = {
-  background: C.surface,
-  border: `1px solid ${C.outline}`,
-  borderRadius: 8,
-};
-
-const smallButtonStyle: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: 8,
-  minHeight: 38,
-  padding: "8px 14px",
-  border: `1px solid ${C.outline}`,
-  borderRadius: 6,
-  background: C.surface,
-  color: C.text,
-  fontSize: 13,
-  fontWeight: 500,
-  whiteSpace: "nowrap",
-};
-
-type ExtraOrderFields = {
-  customer?: {
-    id?: number;
-    name?: string;
-    vat_number?: string | null;
-    peppol_endpoint?: string | null;
-    address?: string | null;
-    street?: string | null;
-    city?: string | null;
-    postal_code?: string | null;
-    province?: string | null;
-    delivery_address?: string | null;
-    codice_univoco?: string | null;
-    recipient_code?: string | null;
+function DeliveryStatusBadge({ status }: { status: string }) {
+  const labels: Record<string, string> = {
+    NON_CONSEGNATO: "Non consegnato",
+    PARZIALMENTE_CONSEGNATO: "Parziale",
+    COMPLETAMENTE_CONSEGNATO: "Consegnato",
+    SOVRACONSEGNATO: "Sovraconsegnato",
   };
-  cig?: string | null;
-  delivery_address?: string | null;
-  delivery_due_date?: string | null;
-  requested_delivery_date?: string | null;
-  source_file?: string | null;
-};
-
-function OrderStatusBadge({ status }: { status?: string }) {
-  const isComplete = status === "EVASO";
-  const isPartial = status === "PARZIALE";
-
-  const background = isComplete
-    ? C.secondaryContainer
-    : isPartial
-      ? C.tertiaryContainer
-      : C.surfaceContainer;
-
-  const color = isComplete
-    ? "#00201D"
-    : isPartial
-      ? C.tertiary
-      : C.muted;
-
-  const label = isComplete
-    ? "Evaso"
-    : isPartial
-      ? "Parzialmente evaso"
-      : "Da evadere";
-
-  return (
-    <span
-      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1"
-      style={{
-        background,
-        color,
-        fontSize: 11,
-        lineHeight: "16px",
-        fontWeight: 600,
-      }}
-    >
-      {isComplete ? (
-        <CheckCircle2 size={13} />
-      ) : (
-        <Clock3 size={13} />
-      )}
-      {label}
-    </span>
-  );
+  return <Badge variant={status === "COMPLETAMENTE_CONSEGNATO" ? "default" : status === "NON_CONSEGNATO" ? "outline" : "secondary"}>{labels[status] ?? status}</Badge>;
 }
 
-function DeliveryLineStatus({
-  ordered,
-  delivered,
-}: {
-  ordered: number;
-  delivered: number;
-}) {
-  const complete = ordered > 0 && delivered >= ordered;
-  const partial = delivered > 0 && delivered < ordered;
-
-  const label = complete
-    ? "Evaso"
-    : partial
-      ? "Parziale"
-      : "Non evaso";
-
-  const background = complete
-    ? C.secondaryContainer
-    : partial
-      ? C.tertiaryContainer
-      : C.surfaceContainer;
-
-  const color = complete
-    ? "#00201D"
-    : partial
-      ? C.tertiary
-      : C.muted;
-
-  const dot = complete
-    ? C.secondary
-    : partial
-      ? "#D97707"
-      : "#747686";
-
-  return (
-    <span
-      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1"
-      style={{
-        background,
-        color,
-        fontSize: 11,
-        lineHeight: "14px",
-        fontWeight: 500,
-      }}
-    >
-      <span
-        className="inline-block size-2 rounded-full"
-        style={{ background: dot }}
-      />
-      {label}
-    </span>
-  );
-}
-
-function DeliveryQuantityControl({
-  ordered,
-  delivered,
-  unit,
-  manualQuantity,
+function DeliveryLineControl({
+  line,
   saving,
   onSave,
 }: {
-  ordered: number;
-  delivered: number;
-  unit?: string | null;
-  manualQuantity?: number | null;
+  line: { ordered_quantity: number; delivered_quantity: number; manual_delivered_quantity?: number | null };
   saving: boolean;
   onSave: (quantity: number | null) => void;
 }) {
-  const [value, setValue] = useState(String(delivered ?? 0));
-  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(String(line.delivered_quantity ?? 0));
 
   useEffect(() => {
-    setValue(String(delivered ?? 0));
-  }, [delivered]);
+    setValue(String(line.delivered_quantity ?? 0));
+  }, [line.delivered_quantity]);
 
-  const normalizedUnit =
-    (unit ?? "").toUpperCase() === "C62"
-      ? "PZ"
-      : (unit ?? "").toUpperCase();
-
-  const percentage =
-    ordered > 0
-      ? Math.min(100, Math.max(0, (delivered / ordered) * 100))
-      : 0;
-
-  const complete = ordered > 0 && delivered >= ordered;
-  const partial = delivered > 0 && delivered < ordered;
-
-  const progressColor = complete
-    ? C.secondary
-    : partial
-      ? "#D97707"
-      : "#747686";
-
-  const parsed = Number(value);
-  const valid = Number.isFinite(parsed) && parsed >= 0;
+  const quantity = Number(value);
+  const valid = Number.isFinite(quantity) && quantity >= 0;
 
   return (
-    <div className="flex min-w-[145px] flex-col items-end gap-1.5">
-      {!editing ? (
-        <>
-          <span
-            className="font-semibold tabular-nums"
-            style={{
-              color: complete
-                ? C.secondary
-                : partial
-                  ? C.tertiary
-                  : C.muted,
-              fontSize: 13,
-            }}
-          >
-            {formatNumber(delivered)} / {formatNumber(ordered)}{" "}
-            {normalizedUnit}
-          </span>
-
-          <div
-            className="h-1.5 w-24 overflow-hidden rounded-full"
-            style={{ background: C.surfaceContainer }}
-          >
-            <div
-              className="h-full rounded-full"
-              style={{
-                width: `${percentage}%`,
-                background: progressColor,
-              }}
-            />
-          </div>
-
-          <button
-            type="button"
-            className="text-xs underline"
-            style={{ color: C.primary }}
-            onClick={() => setEditing(true)}
-          >
-            Modifica quantità
-          </button>
-        </>
-      ) : (
-        <div className="flex min-w-[190px] flex-col items-end gap-2">
-          <div className="flex items-center gap-2">
-            <Input
-              type="number"
-              min="0"
-              step="0.01"
-              className="h-8 w-24 text-right"
-              value={value}
-              disabled={saving}
-              aria-label="Quantità evasa"
-              onChange={(event) => setValue(event.target.value)}
-            />
-            <Button
-              size="sm"
-              className="h-8"
-              disabled={saving || !valid}
-              onClick={() => {
-                onSave(parsed);
-                setEditing(false);
-              }}
-            >
-              Salva
-            </Button>
-          </div>
-
-          <div className="flex flex-wrap justify-end gap-1">
-            <button
-              type="button"
-              className="text-xs underline"
-              style={{ color: C.muted }}
-              disabled={saving}
-              onClick={() => {
-                onSave(0);
-                setEditing(false);
-              }}
-            >
-              Azzera
-            </button>
-            <button
-              type="button"
-              className="text-xs underline"
-              style={{ color: C.muted }}
-              disabled={saving}
-              onClick={() => {
-                onSave(ordered);
-                setEditing(false);
-              }}
-            >
-              Completo
-            </button>
-            {manualQuantity != null && (
-              <button
-                type="button"
-                className="text-xs underline"
-                style={{ color: C.muted }}
-                disabled={saving}
-                onClick={() => {
-                  onSave(null);
-                  setEditing(false);
-                }}
-              >
-                Usa DDT
-              </button>
-            )}
-            <button
-              type="button"
-              className="text-xs underline"
-              style={{ color: C.error }}
-              onClick={() => {
-                setValue(String(delivered));
-                setEditing(false);
-              }}
-            >
-              Annulla
-            </button>
-          </div>
-        </div>
-      )}
+    <div className="space-y-2">
+      <div className="flex items-center gap-2">
+        <Input
+          className="h-9 w-28"
+          type="number"
+          min="0"
+          step="0.01"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          disabled={saving}
+          aria-label="Quantità consegnata"
+        />
+        <Button size="sm" disabled={saving || !valid} onClick={() => onSave(quantity)}>Salva</Button>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        <Button size="sm" variant="ghost" disabled={saving} onClick={() => onSave(0)}>Non consegnato</Button>
+        <Button size="sm" variant="ghost" disabled={saving} onClick={() => onSave(line.ordered_quantity)}>Completo</Button>
+        {line.manual_delivered_quantity != null && <Button size="sm" variant="ghost" disabled={saving} onClick={() => onSave(null)}>Usa DDT</Button>}
+      </div>
+      {line.manual_delivered_quantity != null && <div className="text-[10px] text-muted-foreground">Override manuale attivo</div>}
     </div>
   );
 }
 
-function DetailField({
-  label,
-  children,
-  className = "",
-}: {
-  label: string;
-  children: React.ReactNode;
-  className?: string;
-}) {
-  return (
-    <div className={`flex min-w-0 flex-col gap-1 pt-2 ${className}`}>
-      <span style={labelStyle}>{label}</span>
-      <span className="break-words" style={valueStyle}>
-        {children}
-      </span>
-    </div>
-  );
-}
+export const Route = createFileRoute("/orders/$id")({ component: OrderDetailPage });
 
 function OrderDetailPage() {
   const { id } = Route.useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [restoreOpen, setRestoreOpen] = useState(false);
-
-  const q = useQuery({
-    queryKey: ["orders", id],
-    queryFn: () => getOrder(id),
-    retry: false,
-  });
-
+  const q = useQuery({ queryKey: ["orders", id], queryFn: () => getOrder(id), retry: false });
   const o = q.data;
 
-  const extra = o as (typeof o & ExtraOrderFields) | undefined;
-
-  const preview = useQuery({
-    queryKey: ["orders", id, "restore-preview"],
-    queryFn: () => getRestorePreview(id),
-    enabled: restoreOpen,
-    retry: false,
-  });
-
-  const restore = useMutation({
-    mutationFn: () => restoreOrder(id),
-    onSuccess: async () => {
-      await Promise.all([
-        q.refetch(),
-        queryClient.invalidateQueries({ queryKey: ["orders"] }),
-        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
-        queryClient.invalidateQueries({ queryKey: ["products"] }),
-        queryClient.invalidateQueries({ queryKey: ["customers"] }),
-        queryClient.invalidateQueries({ queryKey: ["analytics"] }),
-      ]);
-      setRestoreOpen(false);
-    },
-  });
+  const preview = useQuery({queryKey:["orders",id,"restore-preview"],queryFn:()=>getRestorePreview(id),enabled:restoreOpen,retry:false});
+  const restore = useMutation({mutationFn:()=>restoreOrder(id),onSuccess:async()=>{await Promise.all([q.refetch(),queryClient.invalidateQueries({queryKey:["dashboard"]}),queryClient.invalidateQueries({queryKey:["products"]}),queryClient.invalidateQueries({queryKey:["customers"]})]);setRestoreOpen(false);}});
 
   const deliveryUpdate = useMutation({
-    mutationFn: ({
-      lineId,
-      quantity,
-    }: {
-      lineId: number;
-      quantity: number | null;
-    }) => updateOrderDeliveryLine(id, lineId, quantity),
+    mutationFn: ({ lineId, quantity }: { lineId: number; quantity: number | null }) => updateOrderDeliveryLine(id, lineId, quantity),
     onSuccess: async () => {
       await Promise.all([
         q.refetch(),
-        queryClient.invalidateQueries({ queryKey: ["orders"] }),
         queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
-        queryClient.invalidateQueries({ queryKey: ["ddts"] }),
       ]);
     },
   });
@@ -483,755 +117,103 @@ function OrderDetailPage() {
     },
   });
 
-  const delivery = o?.delivery;
-
-  const deliveryByLine = useMemo(() => {
-    const map = new Map<number, (typeof delivery.lines)[number]>();
-
-    delivery?.lines.forEach((line) => {
-      map.set(line.order_line_id, line);
-    });
-
-    return map;
-  }, [delivery]);
-
-  const customer = extra?.customer;
-  const customerName =
-    o?.customer_name ?? customer?.name ?? "Cliente non disponibile";
-
-  const customerVat =
-    o?.customer_vat ??
-    customer?.vat_number ??
-    "—";
-
-  const endpoint =
-    customer?.codice_univoco ??
-    customer?.recipient_code ??
-    customer?.peppol_endpoint ??
-    "—";
-
-   const composedAddress = [
-    customer?.street,
-    customer?.postal_code,
-    customer?.city,
-    customer?.province ? `(${customer.province})` : null,
-  ]
-    .filter(Boolean)
-    .join(" ");
-
-  const deliveryAddress =
-    extra?.delivery_address ??
-    customer?.delivery_address ??
-    customer?.address ??
-    (composedAddress || "Non disponibile");
-
-  const requestedDelivery =
-    extra?.delivery_due_date ??
-    extra?.requested_delivery_date ??
-    null;
-
-  const cig = extra?.cig;
-
-  const getDeliveryLine = (line: OrderLine) =>
-    deliveryByLine.get(line.id);
-
-  if (q.isLoading) {
-    return (
-      <div className="space-y-4">
-        <div className="h-8 w-64 animate-pulse rounded" style={{ background: C.surfaceContainer }} />
-        <div className="h-36 animate-pulse rounded-lg" style={{ background: C.surfaceContainer }} />
-        <div className="h-72 animate-pulse rounded-lg" style={{ background: C.surfaceContainer }} />
-      </div>
-    );
-  }
-
-  if (q.isError || !o) {
-    return (
-      <Card>
-        <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
-          <Package className="size-9 text-muted-foreground" />
-          <p className="font-semibold">Ordine non trovato</p>
-          <p className="text-sm text-muted-foreground">
-            Non è stato possibile recuperare i dati dell&apos;ordine.
-          </p>
-          <Button asChild variant="outline">
-            <Link to="/orders">
-              <ArrowLeft className="size-4" />
-              Torna agli ordini
-            </Link>
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
+  const cols: DataTableColumn<OrderLine>[] = [
+    { key: "line", header: "Riga", cell: (l) => l.line_number ?? "—" },
+    { key: "code", header: "Codice", cell: (l) => <ProductCodeBadge code={l.supplier_product_code} /> },
+    { key: "desc", header: "Descrizione", className: "min-w-[320px] whitespace-normal", cell: (l) => <div className="flex items-center gap-2"><span>{l.description ?? "—"}</span>{l.is_zero_value && <ZeroValueBadge />}</div> },
+    { key: "qty", header: "Quantità", align: "right", cell: (l) => `${formatNumber(l.quantity)} ${(l.unit ?? "").toUpperCase() === "C62" ? "PZ" : (l.unit ?? "")}` },
+    { key: "price", header: "Prezzo unitario", align: "right", cell: (l) => formatCurrency(l.unit_price) },
+    { key: "net", header: "Imponibile", align: "right", cell: (l) => formatCurrency(l.line_net) },
+    { key: "vat", header: "IVA", align: "right", cell: (l) => `${formatNumber(l.vat_rate)}%` },
+    { key: "vatamt", header: "IVA €", align: "right", cell: (l) => formatCurrency(l.vat_amount) },
+    { key: "total", header: "Totale", align: "right", cell: (l) => <span className="font-semibold">{formatCurrency(l.line_total)}</span> },
+  ];
 
   return (
-    <div
-      className="mx-auto flex w-full max-w-[1440px] flex-col gap-6"
-      style={{ color: C.text }}
-    >
-      {/* Intestazione e navigazione */}
-      <section className="flex flex-col gap-3">
-        <div>
-          <Link
-            to="/orders"
-            className="inline-flex items-center gap-1.5 hover:underline"
-            style={{
-              color: C.primary,
-              fontSize: 13,
-              fontWeight: 500,
-            }}
-          >
-            <ArrowLeft size={16} />
-            Torna a Ordini Clienti
-          </Link>
-        </div>
-
-        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-          <div className="flex min-w-0 flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1
-                className="break-words"
-                style={{
-                  color: C.text,
-                  fontSize: 28,
-                  lineHeight: "36px",
-                  fontWeight: 400,
-                  letterSpacing: "-0.25px",
-                }}
-              >
-                Ordine {o.order_number}
-              </h1>
-              <OrderStatusBadge status={o.status} />
-            </div>
-
-            <span
-              className="tabular-nums"
-              style={{
-                color: C.muted,
-                fontSize: 14,
-                lineHeight: "20px",
-              }}
-            >
-              Emesso il {formatDate(o.order_date)}
-            </span>
-          </div>
-
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <button
-              type="button"
-              style={smallButtonStyle}
-              onClick={() => setEditOpen(true)}
-            >
-              <Pencil size={16} />
-              Modifica
-            </button>
-
-            <button
-              type="button"
-              style={smallButtonStyle}
-              onClick={() => setRestoreOpen(true)}
-            >
-              <RotateCcw size={16} />
-              Ripristina da XML
-            </button>
-
-            <button
-              type="button"
-              style={{
-                ...smallButtonStyle,
-                color: C.error,
-              }}
-              onClick={() => setDeleteOpen(true)}
-            >
-              <Trash2 size={16} />
-              Elimina
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* Scheda cliente e destinazione: tutta larghezza */}
-      <article
-        className="flex flex-col gap-4 p-6"
-        style={cardStyle}
-      >
-        <header className="flex items-center justify-between gap-2">
-          <h2 style={{ fontSize: 15, lineHeight: "20px", fontWeight: 600 }}>
-            Cliente e Destinazione
-          </h2>
-          {o.customer_id && (
-            <Link
-              to="/customers/$id"
-              params={{ id: String(o.customer_id) }}
-              className="inline-flex shrink-0 items-center gap-1 hover:underline"
-              style={{
-                color: C.primary,
-                fontSize: 13,
-                fontWeight: 500,
-              }}
-            >
-              Scheda
-              <ArrowRight size={16} />
-            </Link>
-          )}
-        </header>
-
-        <div
-          className="grid grid-cols-1 gap-4 border-t pt-3 sm:grid-cols-2 lg:grid-cols-12"
-          style={{ borderColor: C.outline }}
-        >
-          <DetailField label="Ragione sociale" className="lg:col-span-3">
-            <strong style={{ fontSize: 13 }}>{customerName}</strong>
-          </DetailField>
-
-          <DetailField label="Partita IVA" className="lg:col-span-2">
-            <span className="font-mono" style={{ fontSize: 12 }}>
-              {customerVat}
-            </span>
-          </DetailField>
-
-          <DetailField label="Codice Univoco PA" className="lg:col-span-2">
-            <span className="font-mono" style={{ fontSize: 12 }}>
-              {endpoint}
-            </span>
-          </DetailField>
-
-          <DetailField label="Indirizzo di consegna" className="lg:col-span-3">
-            {deliveryAddress}
-          </DetailField>
-
-          <DetailField label="Consegna richiesta entro" className="lg:col-span-2">
-            <span
-              className="tabular-nums"
-              style={{
-                color: requestedDelivery ? C.tertiary : C.muted,
-                fontSize: 13,
-                fontWeight: 600,
-              }}
-            >
-              {requestedDelivery ? formatDate(requestedDelivery) : "Non disponibile"}
-            </span>
-          </DetailField>
-        </div>
-      </article>
-
-      {/* Articoli e righe ordine */}
-      <article
-        className="flex flex-col overflow-hidden"
-        style={cardStyle}
-      >
-        <header
-          className="flex flex-wrap items-center justify-between gap-3 border-b p-6"
-          style={{ borderColor: C.outline }}
-        >
-          <div>
-            <h2 style={{ fontSize: 15, lineHeight: "20px", fontWeight: 600 }}>
-              Articoli e righe ordine
-            </h2>
-            <p
-              className="mt-1"
-              style={{ color: C.muted, fontSize: 12, lineHeight: "16px" }}
-            >
-              {o.lines.length} {o.lines.length === 1 ? "riga importata" : "righe importate"} da tracciato Peppol UBL 2.1
-            </p>
-          </div>
-
-          {cig && (
-            <span
-              className="rounded px-2.5 py-1 font-mono"
-              style={{
-                background: C.surfaceLow,
-                border: `1px solid ${C.outline}`,
-                color: C.muted,
-                fontSize: 12,
-              }}
-            >
-              CIG: {cig}
-            </span>
-          )}
-        </header>
-
-        <div className="w-full overflow-x-auto">
-          <table className="w-full border-collapse text-left">
-            <thead style={{ background: C.surfaceLow }}>
-              <tr style={{ borderBottom: `1px solid ${C.outline}` }}>
-                {[
-                  "Stato",
-                  "Codice",
-                  "Descrizione articolo",
-                  "Q.tà evasa",
-                  "Prezzo unit.",
-                  "IVA",
-                  "Subtotale",
-                ].map((heading, index) => (
-                  <th
-                    key={heading}
-                    scope="col"
-                    className={`whitespace-nowrap py-3.5 ${
-                      index === 0 ? "pl-6 pr-4" : index === 6 ? "pl-4 pr-6" : "px-4"
-                    } ${index >= 3 ? "text-right" : "text-left"}`}
-                    style={{
-                      color: C.muted,
-                      fontSize: 13,
-                      fontWeight: 500,
-                    }}
-                  >
-                    {heading}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-
-            <tbody>
-              {o.lines.map((line) => {
-                const deliveryLine = getDeliveryLine(line);
-                const ordered = deliveryLine?.ordered_quantity ?? line.quantity;
-                const delivered = deliveryLine?.delivered_quantity ?? 0;
-                const unit =
-                  (line.unit ?? "").toUpperCase() === "C62"
-                    ? "PZ"
-                    : (line.unit ?? "").toUpperCase();
-
-                return (
-                  <tr
-                    key={line.id}
-                    className="transition-colors hover:bg-[#F0F3FF]"
-                    style={{ borderBottom: `1px solid ${C.outline}` }}
-                  >
-                    <td className="whitespace-nowrap py-4 pl-6 pr-4 align-middle">
-                      <DeliveryLineStatus
-                        ordered={ordered}
-                        delivered={delivered}
-                      />
-                    </td>
-
-                    <td className="whitespace-nowrap px-4 py-4 align-middle">
-                      <span
-                        className="font-mono"
-                        style={{ color: C.text, fontSize: 12 }}
-                      >
-                        {line.supplier_product_code || "—"}
-                      </span>
-                    </td>
-
-                    <td className="min-w-[240px] px-4 py-4 align-middle">
-                      <span style={{ ...valueStyle, fontSize: 14 }}>
-                        {line.description ?? "—"}
-                      </span>
-                      {line.is_zero_value && (
-                        <span
-                          className="ml-2 inline-flex rounded-full px-2 py-0.5"
-                          style={{
-                            background: C.surfaceContainer,
-                            color: C.muted,
-                            fontSize: 10,
-                          }}
-                        >
-                          Omaggio
-                        </span>
-                      )}
-                    </td>
-
-                    <td className="whitespace-nowrap px-4 py-4 text-right align-middle">
-                      <DeliveryQuantityControl
-                        ordered={ordered}
-                        delivered={delivered}
-                        unit={unit}
-                        manualQuantity={deliveryLine?.manual_delivered_quantity}
-                        saving={deliveryUpdate.isPending}
-                        onSave={(quantity) => {
-                          if (deliveryLine) {
-                            deliveryUpdate.mutate({
-                              lineId: deliveryLine.order_line_id,
-                              quantity,
-                            });
-                          }
-                        }}
-                      />
-                    </td>
-
-                    <td className="whitespace-nowrap px-4 py-4 text-right align-middle">
-                      <span
-                        className="tabular-nums"
-                        style={{ color: C.muted, fontSize: 14 }}
-                      >
-                        {formatCurrency(line.unit_price)}
-                      </span>
-                    </td>
-
-                    <td className="whitespace-nowrap px-4 py-4 text-right align-middle">
-                      <span
-                        className="tabular-nums"
-                        style={{ color: C.muted, fontSize: 14 }}
-                      >
-                        {formatNumber(line.vat_rate)}%
-                      </span>
-                    </td>
-
-                    <td className="whitespace-nowrap py-4 pl-4 pr-6 text-right align-middle">
-                      <span
-                        className="font-semibold tabular-nums"
-                        style={{ color: C.text, fontSize: 13 }}
-                      >
-                        {formatCurrency(line.line_net)}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-
-              {o.lines.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={7}
-                    className="px-6 py-12 text-center"
-                    style={{ color: C.muted, fontSize: 13 }}
-                  >
-                    Nessuna riga presente nell&apos;ordine.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {deliveryUpdate.isError && (
-          <p className="px-6 py-3 text-sm text-destructive">
-            {humanizeError(deliveryUpdate.error)}
-          </p>
-        )}
-
-        {/* Riepilogo economico nel footer della tabella */}
-        <footer
-          className="flex flex-col items-end gap-2 border-t p-6"
-          style={{
-            background: C.surfaceLow,
-            borderColor: C.outline,
-          }}
-        >
-          <div className="flex w-full items-center justify-between sm:w-72">
-            <span style={{ color: C.muted, fontSize: 14 }}>
-              Imponibile
-            </span>
-            <span className="tabular-nums" style={{ fontSize: 14 }}>
-              {formatCurrency(o.net_amount)}
-            </span>
-          </div>
-
-          <div className="flex w-full items-center justify-between sm:w-72">
-            <span style={{ color: C.muted, fontSize: 14 }}>
-              IVA
-            </span>
-            <span className="tabular-nums" style={{ fontSize: 14 }}>
-              {formatCurrency(o.vat_amount)}
-            </span>
-          </div>
-
-          <div
-            className="flex w-full items-center justify-between border-t pt-3 sm:w-72"
-            style={{ borderColor: C.outline }}
-          >
-            <span style={{ fontSize: 15, fontWeight: 600 }}>
-              Totale ordine
-            </span>
-            <span
-              className="tabular-nums"
-              style={{
-                color: C.primary,
-                fontSize: 22,
-                lineHeight: "28px",
-                fontWeight: 600,
-              }}
-            >
-              {formatCurrency(o.total_amount)}
-            </span>
-          </div>
-        </footer>
-      </article>
-
-      {/* Documenti collegati e cronologia Peppol */}
-      <section className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2">
-        <article
-          className="flex flex-col gap-4 p-6"
-          style={cardStyle}
-        >
-          <header>
-            <h2 style={{ fontSize: 15, lineHeight: "20px", fontWeight: 600 }}>
-              Documenti collegati
-            </h2>
-            <p
-              className="mt-1"
-              style={{ color: C.muted, fontSize: 12, lineHeight: "16px" }}
-            >
-              Evasione logistica e fatturazione
-            </p>
-          </header>
-
-          <div className="flex flex-1 flex-col justify-center gap-2">
-            {delivery?.ddts.length ? (
-              delivery.ddts.map((ddt) => (
-                <div
-                  key={ddt.id}
-                  className="flex items-center justify-between gap-3 rounded p-4"
-                  style={{
-                    background: C.surfaceLow,
-                    border: `1px solid ${C.outline}`,
-                  }}
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <Truck
-                      size={22}
-                      className="shrink-0"
-                      style={{ color: C.secondary }}
-                    />
-                    <div className="flex min-w-0 flex-col">
-                      <span style={{ fontSize: 13, fontWeight: 600 }}>
-                        DDT {ddt.number}
-                      </span>
-                      <span
-                        className="tabular-nums"
-                        style={{
-                          color: C.secondary,
-                          fontSize: 12,
-                          lineHeight: "16px",
-                        }}
-                      >
-                        {formatDate(ddt.date)} · {ddt.status}
-                      </span>
-                    </div>
-                  </div>
-
-                  <Link
-                    to="/ddts/$id"
-                    params={{ id: String(ddt.id) }}
-                    className="shrink-0 rounded px-3 py-1.5"
-                    style={{
-                      background: C.surface,
-                      border: `1px solid ${C.outline}`,
-                      color: C.primary,
-                      fontSize: 11,
-                      fontWeight: 500,
-                    }}
-                  >
-                    Apri DDT
-                  </Link>
-                </div>
-              ))
-            ) : (
-              <div
-                className="flex flex-col items-center gap-2 rounded border border-dashed px-4 py-8 text-center"
-                style={{ borderColor: C.outline }}
-              >
-                <Truck size={28} style={{ color: "#A1ABC0" }} />
-                <p style={{ fontSize: 13, fontWeight: 500 }}>
-                  Nessun DDT collegato
-                </p>
-                <p style={{ color: C.muted, fontSize: 12 }}>
-                  I documenti di trasporto associati all&apos;ordine appariranno qui.
-                </p>
-              </div>
+    <div className="space-y-6">
+      <PageHeader
+        title={o ? `Ordine ${o.order_number}` : "Dettaglio ordine"}
+        subtitle={o ? `${formatDate(o.order_date)} · ${o.customer_name ?? "Cliente"}` : "Caricamento…"}
+        actions={
+          <div className="flex flex-wrap gap-2">
+            {o && (
+              <>
+                <Button variant="outline" onClick={() => setEditOpen(true)}><Pencil className="size-4" />Modifica</Button>
+                <Button variant="outline" onClick={() => setRestoreOpen(true)}><RotateCcw className="size-4" />Ripristina da XML</Button>
+                <Button variant="outline" className="text-destructive" onClick={() => setDeleteOpen(true)}><Trash2 className="size-4" />Elimina</Button>
+              </>
             )}
-
-            <div
-              className="flex items-center justify-between gap-3 rounded p-4"
-              style={{
-                background: C.surfaceLow,
-                border: `1px solid ${C.outline}`,
-              }}
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <ReceiptText
-                  size={22}
-                  className="shrink-0"
-                  style={{ color: C.primary }}
-                />
-                <div className="flex min-w-0 flex-col">
-                  <span style={{ fontSize: 13, fontWeight: 600 }}>
-                    Fattura di vendita
-                  </span>
-                  <span style={{ color: C.muted, fontSize: 12 }}>
-                    Collegamento fattura non disponibile
-                  </span>
-                </div>
-              </div>
-            </div>
+            <Button asChild variant="outline"><Link to="/orders"><ArrowLeft className="size-4" />Ordini</Link></Button>
           </div>
-        </article>
-
-        <article
-          className="flex flex-col gap-4 p-6"
-          style={cardStyle}
-        >
-          <header>
-            <h2 style={{ fontSize: 15, lineHeight: "20px", fontWeight: 600 }}>
-              Cronologia Peppol / NSO
-            </h2>
-          </header>
-
-          <div className="flex flex-col gap-4">
-            {delivery?.ddts
-              .slice()
-              .sort((a, b) => {
-                const dateA = a.date ? new Date(a.date).getTime() : 0;
-                const dateB = b.date ? new Date(b.date).getTime() : 0;
-                return dateB - dateA;
-              })
-              .map((ddt) => (
-                <div key={ddt.id} className="flex items-center gap-3">
-                  <span
-                    className="size-2.5 shrink-0 rounded-full"
-                    style={{ background: C.tertiary }}
-                  />
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span style={{ fontSize: 13, fontWeight: 600 }}>
-                      DDT {ddt.number}
-                    </span>
-                    <span
-                      className="tabular-nums"
-                      style={{ color: C.muted, fontSize: 12 }}
-                    >
-                      {formatDate(ddt.date)} · {ddt.status}
-                    </span>
-                  </div>
-                </div>
-              ))}
-
-            <div className="flex items-center gap-3">
-              <span
-                className="size-2.5 shrink-0 rounded-full"
-                style={{ background: C.secondary }}
-              />
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <span style={{ fontSize: 13, fontWeight: 600 }}>
-                  Ordine importato nel CRM
-                </span>
-                <span
-                  className="tabular-nums"
-                  style={{ color: C.muted, fontSize: 12 }}
-                >
-                  {formatDate(o.order_date)}
-                </span>
-              </div>
-            </div>
-
-            {!delivery?.ddts.length && (
-              <p className="pl-6" style={{ color: C.muted, fontSize: 12 }}>
-                Non risultano ancora eventi di consegna collegati.
-              </p>
-            )}
-          </div>
-        </article>
-      </section>
-
-      {/* Modifica ordine */}
-      <OrderEditDialog
-        order={o}
-        open={editOpen}
-        onOpenChange={setEditOpen}
-        onSaved={() => q.refetch()}
+        }
       />
 
-      {/* Ripristino XML */}
-      <AlertDialog
-        open={restoreOpen}
-        onOpenChange={setRestoreOpen}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Ripristinare i dati originali XML?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              Le modifiche manuali dell&apos;ordine verranno sostituite dai
-              valori presenti nell&apos;XML originale archiviato.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
+      {o && (
+        <div className="grid gap-4 md:grid-cols-3">
+          <Card>
+            <CardHeader><CardTitle>Cliente</CardTitle></CardHeader>
+            <CardContent><div className="font-medium">{o.customer_name}</div><div className="text-sm text-muted-foreground">{o.customer_vat}</div></CardContent>
+          </Card>
+          <Card className="md:col-span-2">
+            <CardHeader><CardTitle>Riepilogo ordine</CardTitle></CardHeader>
+            <CardContent className="grid grid-cols-3 gap-4">
+              <div><div className="text-xs text-muted-foreground">Imponibile</div><div className="text-lg font-semibold">{formatCurrency(o.net_amount)}</div></div>
+              <div><div className="text-xs text-muted-foreground">IVA</div><div className="text-lg font-semibold">{formatCurrency(o.vat_amount)}</div></div>
+              <div><div className="text-xs text-muted-foreground">Totale</div><div className="text-lg font-semibold">{formatCurrency(o.total_amount)}</div></div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
-          {preview.isLoading && (
-            <p className="text-sm text-muted-foreground">
-              Lettura XML originale…
-            </p>
-          )}
-
-          {preview.isError && (
-            <p className="text-sm text-destructive">
-              {humanizeError(preview.error)}
-            </p>
-          )}
-
-          {preview.data && (
-            <div className="space-y-2 rounded-md border bg-muted/30 p-4 text-sm">
-              <div>
-                <span className="text-muted-foreground">XML:</span>{" "}
-                <strong>{preview.data.original.order_number}</strong>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Data:</span>{" "}
-                {formatDate(preview.data.original.order_date)}
-              </div>
-              <div>
-                <span className="text-muted-foreground">Cliente:</span>{" "}
-                {preview.data.original.customer_name}
-              </div>
-              <div>
-                <span className="text-muted-foreground">Totale:</span>{" "}
-                {formatCurrency(preview.data.original.total_gross)}
-              </div>
-              <div>
-                <span className="text-muted-foreground">Righe:</span>{" "}
-                {preview.data.original.lines.length}
-              </div>
+      {o?.delivery && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><Truck className="size-5"/>Stato consegne</CardTitle>
+            <p className="text-sm text-muted-foreground">Quantità calcolate dai DDT collegati alle righe dell'ordine.</p>
+          </CardHeader>
+          <CardContent className="space-y-5">
+            <div className="grid gap-3 sm:grid-cols-4">
+              <div className="rounded-lg border p-3"><div className="text-xs text-muted-foreground">Ordinato</div><div className="mt-1 text-lg font-semibold">{formatNumber(o.delivery.ordered_quantity)}</div></div>
+              <div className="rounded-lg border p-3"><div className="text-xs text-muted-foreground">Consegnato</div><div className="mt-1 text-lg font-semibold">{formatNumber(o.delivery.delivered_quantity)}</div></div>
+              <div className="rounded-lg border p-3"><div className="text-xs text-muted-foreground">Residuo</div><div className="mt-1 text-lg font-semibold">{formatNumber(o.delivery.residual_quantity)}</div></div>
+              <div className="rounded-lg border p-3"><div className="text-xs text-muted-foreground">Stato</div><div className="mt-1 text-sm font-semibold">{({NON_CONSEGNATO:"Non consegnato",PARZIALMENTE_CONSEGNATO:"Parzialmente consegnato",COMPLETAMENTE_CONSEGNATO:"Completamente consegnato",SOVRACONSEGNATO:"Sovraconsegnato"} as Record<string,string>)[o.delivery.status] ?? o.delivery.status}</div></div>
             </div>
-          )}
+            <div className="overflow-x-auto"><table className="w-full min-w-[980px] text-sm"><thead className="border-b"><tr><th className="px-3 py-2 text-left">Prodotto</th><th className="px-3 py-2 text-right">Ordinato</th><th className="px-3 py-2 text-right">Consegnato</th><th className="px-3 py-2 text-right">Residuo</th><th className="px-3 py-2 text-left">Stato</th><th className="px-3 py-2 text-left">Gestione</th></tr></thead><tbody>{o.delivery.lines.map(l=><tr key={l.order_line_id} className="border-b last:border-0 align-top"><td className="px-3 py-3"><div className="font-medium">{l.supplier_product_code}</div><div className="text-xs text-muted-foreground">{l.description??"—"}</div></td><td className="px-3 py-3 text-right">{formatNumber(l.ordered_quantity)} {l.unit_code??""}</td><td className="px-3 py-3 text-right font-semibold">{formatNumber(l.delivered_quantity)} {l.unit_code??""}{l.manual_delivered_quantity != null && <div className="mt-1 text-[10px] font-normal text-muted-foreground">quantità manuale</div>}</td><td className="px-3 py-3 text-right font-semibold">{formatNumber(l.residual_quantity)} {l.unit_code??""}</td><td className="px-3 py-3"><DeliveryStatusBadge status={l.status}/></td><td className="px-3 py-3"><DeliveryLineControl line={l} saving={deliveryUpdate.isPending} onSave={(quantity)=>deliveryUpdate.mutate({lineId:l.order_line_id,quantity})}/></td></tr>)}</tbody></table></div>
+            {o.delivery.ddts.length>0 && <div><div className="mb-2 text-sm font-medium">Cronologia consegne</div><div className="space-y-2">{o.delivery.ddts.map(d=><Link key={d.id} to="/ddts/$id" params={{id:String(d.id)}} className="flex items-center justify-between rounded-lg border p-3 hover:bg-muted/30"><span><span className="font-medium">DDT {d.number}</span><span className="ml-2 text-sm text-muted-foreground">{formatDate(d.date)}</span></span><span className="text-sm">{formatNumber(d.quantity)} PZ</span></Link>)}</div></div>}
+          </CardContent>
+        </Card>
+      )}
 
-          {restore.isError && (
-            <p className="text-sm text-destructive">
-              {humanizeError(restore.error)}
-            </p>
-          )}
+      <Card>
+        <DataTable columns={cols} rows={o?.lines} isLoading={q.isLoading} isError={q.isError} onRetry={() => q.refetch()} emptyTitle="Nessuna riga ordine" getRowId={(l, i) => String(l.id ?? i)} />
+      </Card>
 
-          <AlertDialogFooter>
-            <AlertDialogCancel>Annulla</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={!preview.data || restore.isPending}
-              onClick={() => restore.mutate()}
-            >
-              {restore.isPending ? "Ripristino…" : "Ripristina"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
+      {o && <OrderEditDialog order={o} open={editOpen} onOpenChange={setEditOpen} onSaved={() => q.refetch()} />}
+
+
+      <AlertDialog open={restoreOpen} onOpenChange={setRestoreOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader><AlertDialogTitle>Ripristinare i dati originali XML?</AlertDialogTitle><AlertDialogDescription>Le modifiche manuali dell&apos;ordine verranno sostituite dai valori presenti nell&apos;XML originale archiviato localmente.</AlertDialogDescription></AlertDialogHeader>
+          {preview.isLoading && <p className="text-sm text-muted-foreground">Lettura XML originale…</p>}
+          {preview.isError && <p className="text-sm text-destructive">{humanizeError(preview.error)}</p>}
+          {preview.data && <div className="rounded-lg border bg-muted/30 p-3 text-sm"><div><b>XML:</b> {preview.data.original.order_number} · {formatDate(preview.data.original.order_date)}</div><div><b>Cliente:</b> {preview.data.original.customer_name}</div><div><b>Totale:</b> {formatCurrency(preview.data.original.total_gross)}</div><div><b>Righe:</b> {preview.data.original.lines.length}</div></div>}
+          {restore.isError && <p className="text-sm text-destructive">{humanizeError(restore.error)}</p>}
+          <AlertDialogFooter><AlertDialogCancel>Annulla</AlertDialogCancel><AlertDialogAction disabled={!preview.data||restore.isPending} onClick={()=>restore.mutate()}>{restore.isPending?"Ripristino…":"Ripristina"}</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Eliminazione ordine */}
-      <AlertDialog
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
-      >
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              Eliminare l&apos;ordine?
-            </AlertDialogTitle>
+            <AlertDialogTitle>Eliminare l&apos;ordine?</AlertDialogTitle>
             <AlertDialogDescription>
-              L&apos;ordine <strong>{o.order_number}</strong> verrà rimosso
-              dal database e dalle analisi. Il documento originale resta
-              invariato nell&apos;archivio.
+              L&apos;ordine <strong>{o?.order_number}</strong> verrà rimosso dal database e dalle analisi. Il documento originale resta invariato nell&apos;archivio.
             </AlertDialogDescription>
           </AlertDialogHeader>
-
-          {remove.isError && (
-            <p className="text-sm text-destructive">
-              {humanizeError(remove.error)}
-            </p>
-          )}
-
+          {remove.isError && <p className="text-sm text-destructive">{humanizeError(remove.error)}</p>}
           <AlertDialogFooter>
             <AlertDialogCancel>Annulla</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={() => remove.mutate()}
-            >
+            <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => remove.mutate()}>
               {remove.isPending ? "Eliminazione…" : "Elimina ordine"}
             </AlertDialogAction>
           </AlertDialogFooter>

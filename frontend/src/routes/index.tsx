@@ -1,1058 +1,220 @@
-
 import { useMemo, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip as RTooltip,
-  XAxis,
-  YAxis,
+  Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer,
+  Tooltip as RTooltip, XAxis, YAxis,
 } from "recharts";
 import {
-  ArrowRight,
-  CalendarDays,
-  CirclePlus,
-  FileText,
-  Filter,
-  RefreshCw,
-  TrendingDown,
-  TrendingUp,
-  Wallet,
-  ReceiptText,
-  Clock3,
-  Truck,
-  ShoppingCart,
+  ArrowRight, CalendarDays, FileText, Lightbulb,
+  RefreshCw, SlidersHorizontal, TrendingUp, Users,
 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+import { PageHeader } from "@/components/app/page-header";
 import { GlobalFilters } from "@/components/app/global-filters";
 import { ChartSkeleton, ErrorState, KpiSkeleton } from "@/components/app/states";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatCurrency } from "@/lib/format";
+import { getDashboard } from "@/services/dashboard";
 import { apiGet } from "@/services/api";
-import { getOrders } from "@/services/orders";
-import { getDDTs } from "@/services/ddts";
-import type {
-  DDTListItem,
-  GlobalFilterState,
-  Order,
-} from "@/types";
+import type { GlobalFilterState } from "@/types";
 
 export const Route = createFileRoute("/")({
-  head: () => ({
-    meta: [
-      { title: "Dashboard — Peppol Sales Analytics" },
-      {
-        name: "description",
-        content: "Panoramica economica e operativa di Peppol Sales Analytics.",
-      },
-    ],
-  }),
+  head: () => ({ meta: [{ title: "Dashboard — Peppol Sales Analytics" }, { name: "description", content: "Panoramica economica e operativa di Peppol Sales Analytics." }] }),
   component: DashboardPage,
 });
 
-type LinkedMovement = {
-  id: number;
-  booking_date: string;
-  amount: number;
-};
+type FinancialSummary = { invoice_net: number; invoice_vat: number; invoice_count: number; received_total: number };
 
 type SalesInvoice = {
-  id: number;
-  invoice_number: string;
-  issue_date: string;
-  customer_name: string;
-  net_amount: number;
-  vat_amount: number;
-  gross_amount: number;
-  status: string;
-  linked_movements: LinkedMovement[];
+  id: number; invoice_number: string; issue_date: string; customer_name: string;
+  net_amount: number; vat_amount: number; gross_amount: number; status: string;
+  source_filename?: string; source_format?: string;
 };
 
-type PurchaseInvoice = {
-  id: number;
-  invoice_number: string;
-  issue_date: string;
-  due_date: string | null;
-  supplier_name: string;
-  net_amount: number;
-  vat_amount: number;
-  gross_amount: number;
-  status: string;
+const STATUS_COLORS: Record<string, string> = {
+  INCASSATA: "#36B989", INCASSO_PARZIALE: "#F5A342", DA_INCASSARE: "#438BFA",
+  SCADUTA: "#F46D67", ANNULLATA: "#A3AEC2",
 };
-
-type PurchaseInvoiceResponse = {
-  rows: PurchaseInvoice[];
-};
-
-type CustomerDistributionItem = {
-  name: string;
-  value: number;
-};
-
-const MONTHS = [
-  "Gen",
-  "Feb",
-  "Mar",
-  "Apr",
-  "Mag",
-  "Giu",
-  "Lug",
-  "Ago",
-  "Set",
-  "Ott",
-  "Nov",
-  "Dic",
-];
-
-const CHART_COLORS = [
-  "#2151DA",
-  "#479E96",
-  "#D97707",
-  "#8B78C6",
-  "#8290A6",
-  "#747686",
-];
-
-const STATUS_STYLES: Record<string, string> = {
-  INCASSATA: "is-paid",
-  INCASSO_PARZIALE: "is-partial",
-  DA_INCASSARE: "is-open",
-  SCADUTA: "is-overdue",
-  ANNULLATA: "is-cancelled",
-};
+const MONTHS = ["Gen", "Feb", "Mar", "Apr", "Mag", "Giu", "Lug", "Ago", "Set", "Ott", "Nov", "Dic"];
 
 function DashboardPage() {
   const navigate = useNavigate();
   const currentYear = new Date().getFullYear();
-
   const [year, setYear] = useState(String(currentYear));
-  const [selectedQuarter, setSelectedQuarter] = useState<number | null>(null);
-  const [filters, setFilters] = useState<GlobalFilterState>({
-    from: `${currentYear}-01-01`,
-    to: `${currentYear}-12-31`,
-  });
+  const [filters, setFilters] = useState<GlobalFilterState>({ from: `${currentYear}-01-01`, to: `${currentYear}-12-31` });
   const [filtersOpen, setFiltersOpen] = useState(false);
-
-  const periodFilters = useMemo(() => {
-    if (selectedQuarter === null) return filters;
-
-    const firstMonth = (selectedQuarter - 1) * 3 + 1;
-    const lastMonth = firstMonth + 2;
-    const lastDay = new Date(Number(year), lastMonth, 0).getDate();
-
-    const quarterFrom = `${year}-${String(firstMonth).padStart(2, "0")}-01`;
-    const quarterTo = `${year}-${String(lastMonth).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
-
-    return {
-      ...filters,
-      from:
-        !filters.from || filters.from < quarterFrom
-          ? quarterFrom
-          : filters.from,
-      to:
-        !filters.to || filters.to > quarterTo
-          ? quarterTo
-          : filters.to,
-    };
-  }, [filters, selectedQuarter, year]);
-
-  const invoices = useQuery({
-    queryKey: ["dashboard", "sales-invoices"],
-    queryFn: () => apiGet<SalesInvoice[]>("/api/sales-invoices"),
-    retry: false,
-  });
-
-  const purchaseInvoices = useQuery({
-    queryKey: ["dashboard", "purchase-invoices"],
-    queryFn: () => apiGet<PurchaseInvoiceResponse>("/api/purchase-invoices"),
-    retry: false,
-  });
-
-  const orders = useQuery({
-    queryKey: ["dashboard", "orders"],
-    queryFn: () => getOrders(),
-    retry: false,
-  });
-
-  const ddts = useQuery({
-    queryKey: ["dashboard", "ddts"],
-    queryFn: () => getDDTs(),
-    retry: false,
-  });
-
+  const dashboard = useQuery({ queryKey: ["dashboard", filters], queryFn: () => getDashboard(filters), retry: false });
+  const invoices = useQuery({ queryKey: ["dashboard", "sales-invoices"], queryFn: () => apiGet<SalesInvoice[]>("/api/sales-invoices"), retry: false });
+  const financial = useQuery({ queryKey: ["dashboard", "financial-summary", filters.from, filters.to], queryFn: () => apiGet<FinancialSummary>("/api/dashboard/financial-summary", { date_from: filters.from, date_to: filters.to }), retry: false });
+  const data = dashboard.data;
   const allInvoices = invoices.data ?? [];
-  const allPurchases = purchaseInvoices.data?.rows ?? [];
-  const allOrders = orders.data ?? [];
-  const allDDTs = ddts.data ?? [];
-
-  const economicInvoices = useMemo(
-    () =>
-      allInvoices.filter(
-        (invoice) =>
-          invoice.status !== "ANNULLATA" &&
-          (!periodFilters.from || invoice.issue_date >= periodFilters.from) &&
-          (!periodFilters.to || invoice.issue_date <= periodFilters.to),
-      ),
-    [allInvoices, periodFilters.from, periodFilters.to],
-  );
-
-  const economicPurchases = useMemo(
-    () =>
-      allPurchases.filter(
-        (invoice) =>
-          (!periodFilters.from || invoice.issue_date >= periodFilters.from) &&
-          (!periodFilters.to || invoice.issue_date <= periodFilters.to),
-      ),
-    [allPurchases, periodFilters.from, periodFilters.to],
-  );
-
-  const periodOrders = useMemo(
-    () =>
-      allOrders.filter(
-        (order) =>
-          (!periodFilters.from ||
-            !order.order_date ||
-            order.order_date >= periodFilters.from) &&
-          (!periodFilters.to ||
-            !order.order_date ||
-            order.order_date <= periodFilters.to),
-      ),
-    [allOrders, periodFilters.from, periodFilters.to],
-  );
-
-  const periodDDTs = useMemo(
-    () =>
-      allDDTs.filter(
-        (ddt) =>
-          (!periodFilters.from ||
-            !ddt.ddt_date ||
-            ddt.ddt_date >= periodFilters.from) &&
-          (!periodFilters.to ||
-            !ddt.ddt_date ||
-            ddt.ddt_date <= periodFilters.to),
-      ),
-    [allDDTs, periodFilters.from, periodFilters.to],
-  );
-
-  const salesTotals = useMemo(
-    () =>
-      economicInvoices.reduce(
-        (total, invoice) => ({
-          net: total.net + Number(invoice.net_amount || 0),
-          vat: total.vat + Number(invoice.vat_amount || 0),
-          gross: total.gross + Number(invoice.gross_amount || 0),
-        }),
-        { net: 0, vat: 0, gross: 0 },
-      ),
-    [economicInvoices],
-  );
-
-  const purchaseTotals = useMemo(
-    () =>
-      economicPurchases.reduce(
-        (total, invoice) => ({
-          net: total.net + Number(invoice.net_amount || 0),
-          vat: total.vat + Number(invoice.vat_amount || 0),
-          gross: total.gross + Number(invoice.gross_amount || 0),
-        }),
-        { net: 0, vat: 0, gross: 0 },
-      ),
-    [economicPurchases],
-  );
-
-  const operatingMargin = salesTotals.net - purchaseTotals.net;
-  const vatBalance = salesTotals.vat - purchaseTotals.vat;
-
-  const openReceivables = useMemo(() => {
-    return economicInvoices
-      .filter(
-        (invoice) =>
-          invoice.status !== "INCASSATA" &&
-          invoice.status !== "ANNULLATA",
-      )
-      .map((invoice) => {
-        const received = (invoice.linked_movements ?? []).reduce(
-          (sum, movement) => sum + Math.abs(Number(movement.amount || 0)),
-          0,
-        );
-
-        return {
-          ...invoice,
-          remaining: Math.max(
-            0,
-            Number(invoice.gross_amount || 0) - received,
-          ),
-        };
-      })
-      .filter((invoice) => invoice.remaining > 0)
-      .sort((a, b) => b.issue_date.localeCompare(a.issue_date));
-  }, [economicInvoices]);
-
-  const outstandingCredits = openReceivables.reduce(
-    (total, invoice) => total + invoice.remaining,
-    0,
-  );
-
-  const monthlyTrend = useMemo(() => {
-    const values = MONTHS.map((month) => ({
-      month,
-      salesNet: 0,
-      salesGross: 0,
-    }));
-
-    for (const invoice of economicInvoices) {
-      const month = Number(invoice.issue_date.slice(5, 7));
-
-      if (month < 1 || month > 12) continue;
-
-      values[month - 1].salesNet += Number(invoice.net_amount || 0);
-      values[month - 1].salesGross += Number(invoice.gross_amount || 0);
+  const yearInvoices = useMemo(() => allInvoices.filter((invoice) => (!filters.from || invoice.issue_date >= filters.from) && (!filters.to || invoice.issue_date <= filters.to)), [allInvoices, filters.from, filters.to]);
+  // I grafici annuali seguono sempre l'anno selezionato, anche quando i filtri globali
+  // hanno un intervallo personalizzato o attraversano due anni.
+  const selectedYearInvoices = useMemo(() => allInvoices.filter((invoice) => (invoice.issue_date || "").slice(0, 4) === year), [allInvoices, year]);
+  const invoiceStatus = useMemo(() => {
+    const groups = new Map<string, number>();
+    for (const invoice of yearInvoices) groups.set(invoice.status, (groups.get(invoice.status) ?? 0) + 1);
+    return Array.from(groups, ([status, value]) => ({ status, label: statusLabel(status), value }));
+  }, [yearInvoices]);
+  const topCustomers = (data?.top_customers ?? []).slice(0, 5);
+  // I due valori (netto e lordo) sono due serie di barre affiancate per ogni mese.
+  // Si usano le fatture emesse e si crea sempre una voce per tutti i 12 mesi.
+  const invoiceTrend = useMemo(() => {
+    const values = MONTHS.map((month) => ({ month, net: 0, gross: 0 }));
+    for (const invoice of selectedYearInvoices) {
+      const issueDate = (invoice.issue_date || "").slice(0, 10);
+      const monthNumber = Number(issueDate.slice(5, 7));
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(issueDate) || !Number.isInteger(monthNumber) || monthNumber < 1 || monthNumber > 12) continue;
+      const entry = values[monthNumber - 1];
+      const net = Number(invoice.net_amount);
+      const gross = Number(invoice.gross_amount);
+      entry.net += Number.isFinite(net) ? net : 0;
+      entry.gross += Number.isFinite(gross) ? gross : 0;
     }
-
     return values;
-  }, [economicInvoices]);
-
-  const customerDistribution = useMemo(() => {
-    const totals = new Map<string, number>();
-
-    for (const invoice of economicInvoices) {
-      const name =
-        (invoice.customer_name || "Cliente non indicato").trim() ||
-        "Cliente non indicato";
-
-      totals.set(
-        name,
-        (totals.get(name) ?? 0) + Number(invoice.gross_amount || 0),
-      );
+  }, [selectedYearInvoices]);
+  const invoiceCustomerDistribution = useMemo(() => {
+    const totals = new Map<string, { name: string; gross_revenue: number }>();
+    for (const invoice of selectedYearInvoices) {
+      const name = (invoice.customer_name || "Cliente non indicato").trim() || "Cliente non indicato";
+      const entry = totals.get(name) ?? { name, gross_revenue: 0 };
+      const gross = Number(invoice.gross_amount);
+      entry.gross_revenue += Number.isFinite(gross) ? gross : 0;
+      totals.set(name, entry);
     }
-
-    const ranked = Array.from(totals, ([name, value]) => ({
-      name,
-      value,
-    })).sort((a, b) => b.value - a.value);
-
-    const mainCustomers = ranked.slice(0, 5);
-    const otherCustomers = ranked.slice(5);
-    const otherTotal = otherCustomers.reduce(
-      (sum, customer) => sum + customer.value,
-      0,
-    );
-
-    const distribution: CustomerDistributionItem[] = [...mainCustomers];
-
-    if (otherTotal > 0) {
-      distribution.push({
-        name: `Altri clienti (${otherCustomers.length})`,
-        value: otherTotal,
-      });
-    }
-
-    return {
-      items: distribution,
-      total: ranked.reduce((sum, customer) => sum + customer.value, 0),
-      customerCount: ranked.length,
-    };
-  }, [economicInvoices]);
-
-  const grossSales = customerDistribution.total;
-
-  const latestInvoices = useMemo(
-    () =>
-      economicInvoices
-        .slice()
-        .sort((a, b) => b.issue_date.localeCompare(a.issue_date))
-        .slice(0, 5),
-    [economicInvoices],
-  );
-
-  const openOrders = useMemo(
-    () =>
-      periodOrders.filter(
-        (order) => (order.status ?? "").toUpperCase() !== "EVASO",
-      ),
-    [periodOrders],
-  );
-
-  const openOrdersTotal = openOrders.reduce(
-    (total, order) => total + Number(order.total_amount || 0),
-    0,
-  );
+    const ranked = Array.from(totals.values()).sort((a, b) => b.gross_revenue - a.gross_revenue);
+    const principal = ranked.slice(0, 4);
+    const otherTotal = ranked.slice(4).reduce((sum, customer) => sum + customer.gross_revenue, 0);
+    if (otherTotal > 0) principal.push({ name: "Altri clienti", gross_revenue: otherTotal });
+    return principal;
+  }, [selectedYearInvoices]);
+  const selectedYearGross = useMemo(() => selectedYearInvoices.reduce((sum, invoice) => {
+    const gross = Number(invoice.gross_amount);
+    return sum + (Number.isFinite(gross) ? gross : 0);
+  }, 0), [selectedYearInvoices]);
+  const hasYearRevenue = invoiceTrend.some((item) => item.net > 0 || item.gross > 0);
+  const latestInvoices = yearInvoices.slice().sort((a, b) => b.issue_date.localeCompare(a.issue_date)).slice(0, 5);
+  const activities = latestInvoices.slice(0, 5).map((invoice) => ({ id: `invoice-${invoice.id}`, title: invoice.status === "INCASSATA" ? "Fattura incassata" : "Fattura registrata", detail: `${invoice.invoice_number} · ${invoice.customer_name}`, date: invoice.issue_date }));
 
   function changeYear(nextYear: string) {
     setYear(nextYear);
-    setSelectedQuarter(null);
-
-    setFilters({
-      from: `${nextYear}-01-01`,
-      to: `${nextYear}-12-31`,
-    });
+    setFilters((previous) => ({ ...previous, from: `${nextYear}-01-01`, to: `${nextYear}-12-31` }));
   }
-
-  function refreshDashboard() {
-    void invoices.refetch();
-    void purchaseInvoices.refetch();
-    void orders.refetch();
-    void ddts.refetch();
-  }
-
-  const isEconomicLoading =
-    invoices.isLoading || purchaseInvoices.isLoading;
-
-  const hasEconomicError =
-    invoices.isError || purchaseInvoices.isError;
 
   return (
-    <div className="crm-dashboard">
-      <div className="crm-dashboard-heading">
-        <div>
-          <h1>Dashboard</h1>
-          <p className="crm-page-description">
-            Panoramica della tua attività commerciale e dei flussi fiscali
-          </p>
-        </div>
-
-        <div className="crm-dashboard-actions">
-          <label className="crm-year-select">
-            <CalendarDays aria-hidden />
-            <span className="sr-only">Anno di riferimento</span>
-            <select
-              aria-label="Anno di riferimento"
-              value={year}
-              onChange={(event) => changeYear(event.target.value)}
-            >
-              {Array.from(
-                { length: 6 },
-                (_, index) => currentYear - index,
-              ).map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <Button
-            variant="outline"
-            className="crm-action-button"
-            onClick={refreshDashboard}
-          >
-            <RefreshCw aria-hidden />
-            <span>Aggiorna</span>
-          </Button>
-
-          <Button
-            variant="outline"
-            className="crm-action-button"
-            onClick={() => setFiltersOpen(true)}
-          >
-            <Filter aria-hidden />
-            <span>Filtri</span>
-          </Button>
-
-          <Button
-            className="crm-primary-button"
-            onClick={() => navigate({ to: "/sales-invoices" })}
-          >
-            <CirclePlus aria-hidden />
-            <span>Nuova fattura</span>
-          </Button>
-        </div>
-      </div>
+    <div className="dashboard-page space-y-4">
+      <PageHeader
+        title="Dashboard"
+        subtitle="Panoramica della tua attività commerciale"
+        actions={<div className="flex flex-wrap items-center gap-2">
+          <label className="dashboard-year-select"><CalendarDays className="size-4" aria-hidden /><span className="sr-only">Anno di riferimento</span><select aria-label="Anno di riferimento" value={year} onChange={(event) => changeYear(event.target.value)}>{Array.from({ length: 6 }, (_, i) => currentYear - i).map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+          <Button variant="ghost" size="sm" onClick={() => { void dashboard.refetch(); void invoices.refetch(); void financial.refetch(); }}><RefreshCw className="size-4" aria-hidden /> Aggiorna</Button>
+          <Button variant="outline" size="sm" onClick={() => setFiltersOpen(true)}><SlidersHorizontal className="size-4" aria-hidden /> Filtri</Button>
+        </div>}
+      />
 
       <Dialog open={filtersOpen} onOpenChange={setFiltersOpen}>
         <DialogContent className="w-[calc(100%_-_2rem)] max-w-3xl p-0 sm:rounded-2xl">
-          <div className="border-b px-6 py-5">
-            <DialogHeader>
-              <DialogTitle>Filtra dashboard</DialogTitle>
-              <DialogDescription>
-                Seleziona il periodo da analizzare.
-              </DialogDescription>
-            </DialogHeader>
-          </div>
-
-          <div className="px-6 py-6">
-            <GlobalFilters
-              value={filters}
-              onApply={(value) => {
-                setFilters(value);
-                setSelectedQuarter(null);
-
-                if (
-                  value.from &&
-                  value.to &&
-                  value.from.slice(0, 4) === value.to.slice(0, 4)
-                ) {
-                  setYear(value.from.slice(0, 4));
-                }
-              }}
-              bare
-              onApplied={() => setFiltersOpen(false)}
-            />
-          </div>
+          <div className="border-b px-6 py-5"><DialogHeader><DialogTitle>Filtra dashboard</DialogTitle><DialogDescription>Il periodo iniziale corrisponde all'anno solare selezionato.</DialogDescription></DialogHeader></div>
+          <div className="px-6 py-6"><GlobalFilters value={filters} onApply={(value) => { setFilters(value); if (value.from?.slice(0, 4) === value.to?.slice(0, 4)) setYear(value.from.slice(0, 4)); }} bare onApplied={() => setFiltersOpen(false)} /></div>
         </DialogContent>
       </Dialog>
 
-      <section className="crm-economic-section">
-        <div className="crm-section-heading">
-          <h2>Riepilogo economico {year}</h2>
+      {dashboard.isLoading ? <KpiSkeleton /> : dashboard.isError ? <Card><ErrorState onRetry={() => dashboard.refetch()} /></Card> : <>
+        <div className="dashboard-main-grid">
+          <div className="dashboard-primary-column space-y-3">
+            <Card className="dashboard-panel dashboard-economic-panel">
+              <CardHeader className="dashboard-panel-header"><CardTitle>Riepilogo economico {year}</CardTitle></CardHeader>
+              <CardContent className="dashboard-economic-grid">
+                <MetricCard label="Fatturato netto" value={financial.isError ? "—" : formatCurrency(financial.data?.invoice_net)} tone="blue" hint="Somma degli imponibili delle fatture emesse" />
+                <MetricCard label="Fatturato lordo" value={formatCurrency(yearInvoices.reduce((sum, invoice) => sum + Number(invoice.gross_amount || 0), 0))} tone="green" hint="Totale fatture emesse, IVA inclusa" />
+                <MetricCard label="IVA" value={financial.isError ? "—" : formatCurrency(financial.data?.invoice_vat)} tone="purple" hint="Somma dell'IVA delle fatture emesse" />
+              </CardContent>
+            </Card>
 
-          <div className="crm-quarter-selector" aria-label="Filtro periodo">
-            <button
-              type="button"
-              className={selectedQuarter === null ? "active" : ""}
-              onClick={() => setSelectedQuarter(null)}
-            >
-              Anno intero
-            </button>
-
-            {[1, 2, 3, 4].map((quarter) => (
-              <button
-                type="button"
-                key={quarter}
-                className={selectedQuarter === quarter ? "active" : ""}
-                onClick={() =>
-                  setSelectedQuarter((current) =>
-                    current === quarter ? null : quarter,
-                  )
-                }
-              >
-                {quarter}° trimestre
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {isEconomicLoading ? (
-          <KpiSkeleton />
-        ) : (
-          <div className="crm-kpi-grid">
-            <KpiCard
-              label="Fatturato netto"
-              subtitle={`Lordo ${formatCurrency(salesTotals.gross)} · IVA ${formatCurrency(salesTotals.vat)}`}
-              value={
-                invoices.isError
-                  ? "—"
-                  : formatCurrency(salesTotals.net)
-              }
-              tone="blue"
-              icon={TrendingUp}
-            />
-
-            <KpiCard
-              label="Fatture acquisto"
-              subtitle={`Lordo ${formatCurrency(purchaseTotals.gross)} · IVA ${formatCurrency(purchaseTotals.vat)}`}
-              value={
-                purchaseInvoices.isError
-                  ? "—"
-                  : formatCurrency(purchaseTotals.net)
-              }
-              tone="orange"
-              icon={TrendingDown}
-            />
-
-            <KpiCard
-              label="Margine netto"
-              subtitle={`Credito IVA: ${formatCurrency(vatBalance)}`}
-              value={
-                hasEconomicError
-                  ? "—"
-                  : formatCurrency(operatingMargin)
-              }
-              tone="green"
-              icon={Wallet}
-            />
-
-            <KpiCard
-              label="Crediti aperti"
-              subtitle={`${openReceivables.length} fatture da incassare`}
-              value={
-                invoices.isError
-                  ? "—"
-                  : formatCurrency(outstandingCredits)
-              }
-              tone="violet"
-              icon={ReceiptText}
-            />
-          </div>
-        )}
-      </section>
-
-      <div className="crm-dashboard-grid">
-        <div className="crm-dashboard-main-column">
-          <Card className="crm-card crm-chart-card">
-            <CardHeader className="crm-card-header">
-              <div>
-                <CardTitle>Andamento fatturato {year}</CardTitle>
-                <p>
-                  Confronto mensile tra imponibile netto e totale lordo
-                </p>
-              </div>
-
-              <div className="crm-chart-legend">
-                <span>
-                  <i className="sales-net" /> Netto
-                </span>
-                <span>
-                  <i className="sales-gross" /> Lordo
-                </span>
-              </div>
-            </CardHeader>
-
-            <CardContent className="crm-chart-content">
-              {invoices.isLoading ? (
-                <ChartSkeleton />
-              ) : invoices.isError ? (
-                <ErrorState onRetry={refreshDashboard} />
-              ) : (
-                <ResponsiveContainer width="100%" height={280}>
-                  <BarChart
-                    data={monthlyTrend}
-                    barGap={4}
-                    barCategoryGap="22%"
-                    margin={{
-                      top: 8,
-                      right: 8,
-                      left: 0,
-                      bottom: 4,
-                    }}
-                  >
-                    <CartesianGrid
-                      stroke="#E4E8F0"
-                      strokeDasharray="3 3"
-                      vertical={false}
-                    />
-
-                    <XAxis
-                      dataKey="month"
-                      tick={{
-                        fontSize: 11,
-                        fill: "#737E91",
-                      }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-
-                    <YAxis
-                      tickFormatter={(value) =>
-                        value >= 1000
-                          ? `€${Math.round(value / 1000)}k`
-                          : `€${value}`
-                      }
-                      tick={{
-                        fontSize: 10,
-                        fill: "#737E91",
-                      }}
-                      axisLine={false}
-                      tickLine={false}
-                      width={52}
-                    />
-
-                    <RTooltip
-                      formatter={(value: number) => formatCurrency(value)}
-                      contentStyle={{
-                        border: "1px solid #D0D5E2",
-                        borderRadius: 8,
-                        fontSize: 12,
-                      }}
-                    />
-
-                    <Bar
-                      dataKey="salesNet"
-                      name="Netto"
-                      fill="#2151DA"
-                      radius={[4, 4, 0, 0]}
-                      maxBarSize={18}
-                    />
-
-                    <Bar
-                      dataKey="salesGross"
-                      name="Lordo"
-                      fill="#479E96"
-                      radius={[4, 4, 0, 0]}
-                      maxBarSize={18}
-                    />
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="crm-card crm-distribution-card">
-            <CardHeader className="crm-card-header">
-              <div>
-                <CardTitle>Distribuzione fatturato per cliente</CardTitle>
-                <p>
-                  Totale lordo {formatCurrency(grossSales)} suddiviso per
-                  clienti
-                </p>
-              </div>
-
-              <Button
-                variant="ghost"
-                className="crm-text-link"
-                onClick={() => navigate({ to: "/customers" })}
-              >
-                Tutti i clienti <ArrowRight aria-hidden />
-              </Button>
-            </CardHeader>
-
-            <CardContent className="crm-distribution-content">
-              {invoices.isLoading ? (
-                <ChartSkeleton />
-              ) : invoices.isError ? (
-                <p className="crm-empty-state">
-                  Impossibile caricare le fatture.
-                </p>
-              ) : customerDistribution.items.length === 0 ? (
-                <p className="crm-empty-state">
-                  Nessuna fattura emessa nel periodo selezionato.
-                </p>
-              ) : (
-                <>
-                  <div className="crm-donut-wrap">
-                                       <ResponsiveContainer width="100%" height={220}>
-                      <PieChart>
-                        <Pie
-                          data={customerDistribution.items}
-                          dataKey="value"
-                          nameKey="name"
-                          innerRadius={66}
-                          outerRadius={96}
-                          paddingAngle={1}
-                          stroke="#FFFFFF"
-                          strokeWidth={2}
-                        >
-                          {customerDistribution.items.map(
-                            (customer, index) => (
-                              <Cell
-                                key={customer.name}
-                                fill={
-                                  CHART_COLORS[index % CHART_COLORS.length]
-                                }
-                              />
-                            ),
-                          )}
-                        </Pie>
-                      </PieChart>
+            <div className="grid gap-3 xl:grid-cols-[1.18fr_0.92fr]">
+              <Card className="dashboard-panel">
+                <CardHeader className="dashboard-panel-header dashboard-chart-header"><CardTitle>Andamento fatturato {year}</CardTitle></CardHeader>
+                <CardContent className="dashboard-revenue-chart-content">
+                  {invoices.isLoading ? <ChartSkeleton /> : invoices.isError ? <p className="w-full py-12 text-center text-sm text-muted-foreground">Impossibile caricare le fatture. Usa “Aggiorna” e riprova.</p> : <>
+                    <ResponsiveContainer width="100%" height={250}>
+                      <BarChart data={invoiceTrend} barGap={4} barCategoryGap="18%" margin={{ top: 8, right: 10, left: 4, bottom: 4 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#E2EAF5" vertical={false} />
+                        <XAxis dataKey="month" tick={{ fontSize: 11, fill: "#526782" }} axisLine={false} tickLine={false} interval={0} />
+                        <YAxis domain={[0, (max: number) => Math.max(max, 1000)]} tickFormatter={(value) => value >= 1000 ? `€${Math.round(value / 1000)}k` : `€${value}`} tick={{ fontSize: 10, fill: "#526782" }} axisLine={false} tickLine={false} width={48} />
+                        <RTooltip formatter={(value: number, name: string) => [formatCurrency(value), name]} />
+                        <Legend verticalAlign="top" align="right" height={28} iconType="circle" wrapperStyle={{ fontSize: 11, color: "#526782" }} />
+                        <Bar dataKey="net" name="Netto" fill="#438BFA" radius={[4, 4, 0, 0]} maxBarSize={22} />
+                        <Bar dataKey="gross" name="Lordo" fill="#52C1D7" radius={[4, 4, 0, 0]} maxBarSize={22} />
+                      </BarChart>
                     </ResponsiveContainer>
-
-                    <div className="crm-donut-center">
-                      <strong>{formatCurrency(grossSales)}</strong>
-                      <span>Fatturato lordo</span>
+                    {!hasYearRevenue && <p className="-mt-2 pb-2 text-center text-xs text-muted-foreground">Nessuna fattura con importi registrati nel {year}: il grafico è pronto ma non ci sono barre da rappresentare.</p>}
+                  </>}
+                </CardContent>
+              </Card>
+              <Card className="dashboard-panel">
+                <CardHeader className="dashboard-panel-header"><CardTitle>Distribuzione fatturato per cliente</CardTitle></CardHeader>
+                <CardContent className="dashboard-donut-content">
+                  {invoices.isLoading ? <ChartSkeleton /> : invoices.isError ? <p className="w-full py-12 text-center text-sm text-muted-foreground">Impossibile caricare le fatture.</p> : invoiceCustomerDistribution.length === 0 ? <p className="w-full py-12 text-center text-sm text-muted-foreground">Nessuna fattura emessa nel {year}.</p> : <>
+                    <div className="dashboard-donut-chart">
+                      <ResponsiveContainer width="100%" height={210}>
+                        <PieChart>
+                          <Pie data={invoiceCustomerDistribution} dataKey="gross_revenue" nameKey="name" innerRadius={58} outerRadius={82} paddingAngle={2} stroke="white" strokeWidth={2}>
+                            {invoiceCustomerDistribution.map((customer, index) => <Cell key={customer.name} fill={["#438BFA", "#52B8D9", "#F5A342", "#A879F7", "#36B989"][index % 5]} />)}
+                          </Pie>
+                          <RTooltip formatter={(value: number) => formatCurrency(value)} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                      <div className="dashboard-donut-center"><strong>{formatCurrency(selectedYearGross)}</strong><span>fatturato lordo</span></div>
                     </div>
-                  </div>
+                    <div className="dashboard-legend">{invoiceCustomerDistribution.map((customer, index) => {
+                      const color = ["#438BFA", "#52B8D9", "#F5A342", "#A879F7", "#36B989"][index % 5];
+                      const share = selectedYearGross > 0 ? customer.gross_revenue / selectedYearGross * 100 : 0;
+                      return <div className="dashboard-legend-row" key={customer.name}><span className="dashboard-legend-dot" style={{ background: color }} /><span className="dashboard-legend-name">{customer.name}</span><span className="dashboard-legend-share">{share.toLocaleString("it-IT", { maximumFractionDigits: 1 })}%</span><strong>{formatCurrency(customer.gross_revenue)}</strong></div>;
+                    })}</div>
+                  </>}
+                </CardContent>
+              </Card>
+            </div>
 
-                  <div className="crm-customer-legend">
-                    {customerDistribution.items.map((customer, index) => {
-                      const share =
-                        grossSales > 0
-                          ? (customer.value / grossSales) * 100
-                          : 0;
+            <div className="grid gap-3 xl:grid-cols-2">
+              <Card className="dashboard-panel">
+                <CardHeader className="dashboard-panel-header"><CardTitle>Fatture per stato</CardTitle></CardHeader>
+                <CardContent className="dashboard-donut-content">
+                  {invoices.isLoading ? <div className="p-6 text-sm text-muted-foreground">Caricamento fatture…</div> : invoices.isError ? <p className="text-sm text-muted-foreground">Archivio fatture non disponibile.</p> : invoiceStatus.length === 0 ? <p className="p-6 text-sm text-muted-foreground">Nessuna fattura registrata nel {year}.</p> : <><div className="dashboard-status-chart"><ResponsiveContainer width="100%" height={190}><PieChart><Pie data={invoiceStatus} dataKey="value" nameKey="label" innerRadius={48} outerRadius={72} paddingAngle={2}>{invoiceStatus.map((item) => <Cell key={item.status} fill={STATUS_COLORS[item.status] ?? "#A3AEC2"} />)}</Pie><RTooltip formatter={(value: number) => [value, "Fatture"]} /></PieChart></ResponsiveContainer></div><div className="dashboard-status-list">{invoiceStatus.map((item) => <div className="dashboard-status-row" key={item.status}><span className="dashboard-legend-dot" style={{ background: STATUS_COLORS[item.status] ?? "#A3AEC2" }} /><span>{item.label}</span><strong>{item.value} <small>({Math.round(item.value / yearInvoices.length * 100)}%)</small></strong></div>)}</div></>}
+                </CardContent>
+              </Card>
+              <Card className="dashboard-panel">
+                <CardHeader className="dashboard-panel-header"><CardTitle>Top 5 clienti per fatturato</CardTitle><Button variant="ghost" size="sm" onClick={() => navigate({ to: "/customers" })}>Vedi tutti <ArrowRight className="size-3.5" /></Button></CardHeader>
+                <CardContent className="dashboard-top-customers">{topCustomers.length === 0 ? <p className="text-sm text-muted-foreground">Nessun cliente nel periodo.</p> : topCustomers.map((customer, index) => { const max = Math.max(...topCustomers.map((entry) => entry.net_revenue ?? 0), 1); return <button key={customer.id} type="button" onClick={() => navigate({ to: "/customers/$id", params: { id: customer.id } })} className="dashboard-customer-row"><span className="dashboard-customer-rank">{index + 1}.</span><span className="dashboard-customer-detail"><span className="dashboard-customer-name">{customer.name}</span><span className="dashboard-progress-track"><span className="dashboard-progress-fill" style={{ width: `${Math.max(3, (customer.net_revenue ?? 0) / max * 100)}%` }} /></span></span><strong>{formatCurrency(customer.net_revenue)}</strong></button>; })}</CardContent>
+              </Card>
+            </div>
+            <div className="dashboard-tip"><Lightbulb className="size-6 shrink-0" /><div className="min-w-0 flex-1"><strong>Suggerimento</strong><p>Per ottenere un'analisi più dettagliata, vai alla sezione Report e genera i tuoi report personalizzati.</p></div><Button size="sm" onClick={() => navigate({ to: "/analytics" })}>Vai ai report <ArrowRight className="size-4" /></Button></div>
+          </div>
 
-                      return (
-                        <div
-                          className="crm-customer-legend-row"
-                          key={customer.name}
-                        >
-                          <div className="crm-customer-legend-heading">
-                            <span className="crm-legend-customer">
-                              {customer.name}
-                            </span>
-
-                            <strong className="crm-legend-share">
-                              {share.toLocaleString("it-IT", {
-                                maximumFractionDigits: 1,
-                                minimumFractionDigits: 1,
-                              })}
-                              % · {formatCurrency(customer.value)}
-                            </strong>
-                          </div>
-
-                          <div className="crm-customer-progress-track">
-                            <span
-                              className="crm-customer-progress-fill"
-                              style={{
-                                width: `${Math.min(100, Math.max(0, share))}%`,
-                                background:
-                                  CHART_COLORS[index % CHART_COLORS.length],
-                              }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </CardContent>
-          </Card>
+          <aside className="dashboard-side-column space-y-3">
+            <Card className="dashboard-panel dashboard-side-panel"><CardHeader className="dashboard-panel-header"><CardTitle>Ultime fatture emesse</CardTitle><Button variant="ghost" size="sm" onClick={() => navigate({ to: "/sales-invoices" })}>Vedi tutte <ArrowRight className="size-3.5" /></Button></CardHeader><CardContent className="dashboard-invoice-list">{invoices.isLoading ? <p className="p-4 text-sm text-muted-foreground">Caricamento…</p> : latestInvoices.length === 0 ? <p className="p-4 text-sm text-muted-foreground">Nessuna fattura nell'anno selezionato.</p> : latestInvoices.map((invoice) => <button key={invoice.id} type="button" className="dashboard-invoice-row" onClick={() => navigate({ to: "/sales-invoices/$id", params: { id: String(invoice.id) } })}><span className="dashboard-invoice-main"><strong>{invoice.invoice_number}</strong><span>{invoice.customer_name}</span><time>{formatDate(invoice.issue_date)}</time></span><span className="dashboard-invoice-total"><strong>{formatCurrency(invoice.gross_amount)}</strong><span className={`dashboard-status-pill ${invoice.status === "INCASSATA" ? "is-paid" : invoice.status === "SCADUTA" ? "is-overdue" : "is-open"}`}>{statusLabel(invoice.status)}</span></span></button>)}</CardContent></Card>
+            <Card className="dashboard-panel dashboard-side-panel"><CardHeader className="dashboard-panel-header"><CardTitle>Attività recenti</CardTitle><Button variant="ghost" size="sm" onClick={() => navigate({ to: "/imports" })}>Vedi tutte <ArrowRight className="size-3.5" /></Button></CardHeader><CardContent className="dashboard-activity-list">{activities.length === 0 ? <p className="p-4 text-sm text-muted-foreground">Nessuna attività da mostrare.</p> : activities.map((activity) => <div className="dashboard-activity-row" key={activity.id}><span className="dashboard-activity-copy"><strong>{activity.title}</strong><span>{activity.detail}</span></span><time>{formatDate(activity.date)}</time></div>)}</CardContent></Card>
+          </aside>
         </div>
-
-        <aside className="crm-dashboard-side-column">
-          <Card className="crm-card crm-side-card">
-            <CardHeader className="crm-card-header">
-              <div>
-                <CardTitle>Ultime fatture emesse</CardTitle>
-              </div>
-
-              <Button
-                variant="ghost"
-                className="crm-text-link"
-                onClick={() => navigate({ to: "/sales-invoices" })}
-              >
-                Vedi tutte <ArrowRight aria-hidden />
-              </Button>
-            </CardHeader>
-
-            <CardContent className="crm-invoice-list">
-              {invoices.isLoading ? (
-                <p className="crm-loading-state">
-                  Caricamento fatture…
-                </p>
-              ) : invoices.isError ? (
-                <p className="crm-empty-state">
-                  Impossibile caricare le fatture.
-                </p>
-              ) : latestInvoices.length === 0 ? (
-                <p className="crm-empty-state">
-                  Nessuna fattura nel periodo selezionato.
-                </p>
-              ) : (
-                latestInvoices.map((invoice) => (
-                  <button
-                    type="button"
-                    key={invoice.id}
-                    className="crm-invoice-row"
-                    onClick={() =>
-                      navigate({
-                        to: "/sales-invoices/$id",
-                        params: {
-                          id: String(invoice.id),
-                        },
-                      })
-                    }
-                  >
-                    <span className="crm-invoice-info">
-                      <strong>{invoice.invoice_number}</strong>
-                      <span>{invoice.customer_name}</span>
-                      <time>{formatDate(invoice.issue_date)}</time>
-                    </span>
-
-                    <span className="crm-invoice-value">
-                      <strong>
-                        {formatCurrency(invoice.gross_amount)}
-                      </strong>
-
-                      <span
-                        className={`crm-status-pill ${
-                          STATUS_STYLES[invoice.status] ?? "is-open"
-                        }`}
-                      >
-                        {statusLabel(invoice.status)}
-                      </span>
-                    </span>
-                  </button>
-                ))
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="crm-card crm-operations-card">
-            <CardHeader className="crm-card-header">
-              <div>
-                <CardTitle>Scadenze &amp; Operatività</CardTitle>
-                <p>Elementi che richiedono azione</p>
-              </div>
-
-              <span className="crm-heading-icon">
-                <Clock3 aria-hidden />
-              </span>
-            </CardHeader>
-
-            <CardContent className="crm-operations-content">
-              <div className="crm-operation-alert">
-                <div className="crm-operation-alert-heading">
-                  <span className="crm-operation-icon">
-                    <Clock3 aria-hidden />
-                  </span>
-                  <span>Crediti da incassare</span>
-                </div>
-
-                {invoices.isLoading ? (
-                  <p className="crm-loading-state">
-                    Caricamento crediti…
-                  </p>
-                ) : invoices.isError ? (
-                  <p className="crm-empty-state">
-                    Impossibile caricare i crediti.
-                  </p>
-                ) : openReceivables.length === 0 ? (
-                  <p className="crm-operation-empty">
-                    Nessun credito aperto nel periodo selezionato.
-                  </p>
-                ) : (
-                  <>
-                    <div className="crm-operation-alert-detail">
-                      <strong>
-                        {openReceivables[0].invoice_number}
-                      </strong>
-                      <span>
-                        {openReceivables[0].customer_name}
-                      </span>
-                    </div>
-
-                    <div className="crm-operation-alert-footer">
-                      <strong>
-                        {formatCurrency(openReceivables[0].remaining)}
-                      </strong>
-                      <span>
-                        {statusLabel(openReceivables[0].status)}
-                      </span>
-                    </div>
-
-                    <Button
-                      variant="outline"
-                      className="crm-operation-action"
-                      onClick={() => navigate({ to: "/sales-invoices" })}
-                    >
-                      Apri fatture <ArrowRight aria-hidden />
-                    </Button>
-                  </>
-                )}
-              </div>
-
-              <div className="crm-operation-metric">
-                <div className="crm-operation-metric-info">
-                  <span className="crm-operation-icon is-blue">
-                    <Truck aria-hidden />
-                  </span>
-
-                  <div>
-                    <strong>
-                      {ddts.isLoading
-                        ? "Caricamento DDT…"
-                        : `${periodDDTs.length} DDT registrati`}
-                    </strong>
-                    <span>Documenti di trasporto nel periodo</span>
-                  </div>
-                </div>
-
-                <Button
-                  variant="outline"
-                  className="crm-operation-action"
-                  onClick={() => navigate({ to: "/ddts" })}
-                >
-                  Apri
-                </Button>
-              </div>
-
-              <div className="crm-operation-metric">
-                <div className="crm-operation-metric-info">
-                  <span className="crm-operation-icon is-green">
-                    <ShoppingCart aria-hidden />
-                  </span>
-
-                  <div>
-                    <strong>
-                      {orders.isLoading
-                        ? "Caricamento ordini…"
-                        : `${openOrders.length} ordini clienti aperti`}
-                    </strong>
-                    <span>
-                      {orders.isError
-                        ? "Totale non disponibile"
-                        : `${formatCurrency(openOrdersTotal)} in lavorazione`}
-                    </span>
-                  </div>
-                </div>
-
-                <Button
-                  variant="outline"
-                  className="crm-operation-action"
-                  onClick={() => navigate({ to: "/orders" })}
-                >
-                  Apri
-                </Button>
-              </div>
-
-              {(ddts.isError || orders.isError) && (
-                <p className="crm-operation-warning">
-                  Alcuni dati operativi non sono disponibili.
-                </p>
-              )}
-            </CardContent>
-          </Card>
-        </aside>
-      </div>
+      </>}
     </div>
   );
 }
 
-function KpiCard({
-  label,
-  subtitle,
-  value,
-  tone,
-  icon: Icon,
-}: {
-  label: string;
-  subtitle: string;
-  value: string;
-  tone: "blue" | "orange" | "green" | "violet";
-  icon: LucideIcon;
-}) {
-  return (
-    <Card className={`crm-kpi-card tone-${tone}`}>
-      <div className="crm-kpi-top">
-        <span className="crm-kpi-icon">
-          <Icon aria-hidden />
-        </span>
-
-        <span className="crm-kpi-label">{label}</span>
-      </div>
-
-      <strong className="crm-kpi-value">{value}</strong>
-      <span className="crm-kpi-subtitle">{subtitle}</span>
-    </Card>
-  );
+function MetricCard({ label, value, tone, hint }: { label: string; value: string; tone: "blue" | "green" | "purple" | "orange"; hint: string }) {
+  return <div className={`dashboard-metric tone-${tone}`}><div className="dashboard-metric-heading"><span>{label}</span></div><strong className="dashboard-metric-value">{value}</strong><span className="dashboard-metric-hint">{hint}</span></div>;
 }
 
 function statusLabel(status: string) {
-  const labels: Record<string, string> = {
-    INCASSATA: "Incassata",
-    INCASSO_PARZIALE: "Parziale",
-    DA_INCASSARE: "Da incassare",
-    SCADUTA: "Scaduta",
-    ANNULLATA: "Annullata",
-  };
-
+  const labels: Record<string, string> = { INCASSATA: "Incassata", INCASSO_PARZIALE: "Parziale", DA_INCASSARE: "Da incassare", SCADUTA: "Scaduta", ANNULLATA: "Annullata" };
   return labels[status] ?? status.replaceAll("_", " ").toLowerCase();
 }
-
-function formatDate(value: string | null | undefined) {
-  if (!value) return "Data non disponibile";
-
+function formatDate(value: string) {
+  if (!value) return "—";
   const date = new Date(`${value.slice(0, 10)}T12:00:00`);
-
-  if (Number.isNaN(date.getTime())) return "Data non disponibile";
-
-  return new Intl.DateTimeFormat("it-IT", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  }).format(date);
+  return new Intl.DateTimeFormat("it-IT", { day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
 }
