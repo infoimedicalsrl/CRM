@@ -1,4 +1,3 @@
-
 import { supabase } from "@/lib/supabase";
 
 export const API_BASE_URL =
