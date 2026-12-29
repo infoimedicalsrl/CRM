@@ -72,12 +72,6 @@ def _get_order_status(db: Session, order_id: int) -> str:
     Returns: "EVASO", "PARZIALE", "DA_EVADERE"
     """
 
-def _get_order_status(db: Session, order_id: int) -> str:
-    """
-    Get order delivery status without the full summary.
-    Returns: "EVASO", "PARZIALE", "DA_EVADERE"
-    """
-
     ddt_line_sub = (
         select(
             OrderLine.id.label("line_id"),
@@ -122,20 +116,6 @@ def _get_order_status(db: Session, order_id: int) -> str:
 
         total_ordered += ordered
         total_delivered += delivered
-
-    residual = max(
-        Decimal("0"),
-        total_ordered - total_delivered
-    )
-
-    if residual > 0 and total_ordered > 0:
-        return "DA_EVADERE"
-    elif total_delivered >= total_ordered:
-        return "EVASO"
-    elif total_delivered > 0:
-        return "PARZIALE"
-    else:
-        return "DA_EVADERE"
 
     residual = max(
         Decimal("0"),
