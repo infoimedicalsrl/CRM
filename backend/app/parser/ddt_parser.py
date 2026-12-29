@@ -54,7 +54,7 @@ def _decode_legacy_text(text: str) -> str:
     return "".join(out)
 
 
-def _extract_text(path: Path) -> str:
+def _extract_candidates(path: Path) -> list[str]:
     """Extract text using both normal and layout-preserving PDF extraction.
 
     DDT tables are often encoded as positioned text rather than semantic rows.
@@ -75,6 +75,11 @@ def _extract_text(path: Path) -> str:
         candidates.append(decoded)
         candidates.append(raw)
 
+    return candidates
+
+
+def _extract_text(candidates: list[str]) -> str:
+    """Sceglie la variante di testo che assomiglia di più a un DDT."""
     def score(value: str) -> int:
         upper = value.upper()
         product_codes = len(_CODE_RE.findall(upper)) if "_CODE_RE" in globals() else 0
@@ -84,6 +89,44 @@ def _extract_text(path: Path) -> str:
         return (100 if "DOCUMENTO DI TRASPORTO" in upper else 0) + product_codes * 8 + quantities * 3 + lots * 2 + expiries * 2
 
     return max(candidates, key=score) if candidates else ""
+
+
+_HEADER_DATE = r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})"
+_HEADER_NUMBER = (
+    r"\s*(?:numero|num\.?|nr\.?|n\s*[.°º])?\s*[:#]?\s*"
+    r"([A-Z0-9][A-Z0-9./_-]*?)\s*(?:del|data)\s*[:.]?\s*"
+)
+# In ordine di affidabilità: titolo per esteso, sigla DDT, solo numero/anno.
+_HEADER_PATTERNS = (
+    r"DOCUMENTO\s*DI\s*TRASPORTO" + _HEADER_NUMBER + _HEADER_DATE,
+    r"\bD\.?\s?D\.?\s?T\b\.?" + _HEADER_NUMBER + _HEADER_DATE,
+    r"\b(?:nr\.?|n\.)\s*([0-9]+/[0-9]{4})\s*del\s*" + _HEADER_DATE,
+)
+
+
+def _find_header(texts: list[str]) -> tuple[str, str] | None:
+    """Cerca numero e data del DDT in tutte le varianti di testo estratte."""
+    prepared = [re.sub(r"(?<=\d)[ \t]*/[ \t]*(?=\d)", "/", t) for t in texts]
+    for pattern in _HEADER_PATTERNS:
+        for text in prepared:
+            for match in re.finditer(pattern, text, re.I):
+                # Il numero deve contenere almeno una cifra.
+                if any(c.isdigit() for c in match.group(1)):
+                    return match.group(1).strip(" .-"), match.group(2)
+    return None
+
+
+def _header_error(text: str) -> str:
+    readable = " ".join(text.split())
+    if sum(c.isalnum() for c in readable) < 30:
+        return (
+            "Il PDF non contiene testo leggibile: è probabilmente una scansione, "
+            "una foto o un documento salvato come immagine."
+        )
+    return (
+        "Numero/data DDT non riconosciuti nel PDF. "
+        f"Inizio del testo letto: «{readable[:200]}»"
+    )
 
 
 def _ocr_text(path: Path) -> str:
@@ -131,7 +174,7 @@ def _first_date(text: str) -> date | None:
 
 
 def _parse_date(value: str) -> date | None:
-    m = re.search(r"(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})", value)
+    m = re.search(r"(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})", value)
     if not m:
         return None
     d, mo, y = map(int, m.groups())
@@ -560,7 +603,8 @@ def _extract_table_rows_by_code_column(path: Path) -> list[ParsedDDTLine]:
 
 def parse_ddt(path: str | Path) -> ParsedDDT:
     path = Path(path)
-    extracted = _extract_text(path)
+    candidates = _extract_candidates(path)
+    extracted = _extract_text(candidates)
     # Keep a line-preserving representation for the header/table parser.
     # The old implementation flattened this too early, which caused the
     # DESTINATARIO block to be lost and made table fields easier to mix up.
@@ -574,17 +618,11 @@ def parse_ddt(path: str | Path) -> ParsedDDT:
         except Exception:
             pass
 
-    number_match = re.search(
-        r"(?:DOCUMENTO DI TRASPORTO|documento di trasporto)\s+(?:nr\.?|n\.?|n°)?\s*([A-Z0-9][A-Z0-9./_-]*)\s+(?:del|DEL)\s+(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})",
-        text,
-        flags=re.I,
-    )
-    if not number_match:
-        number_match = re.search(r"\b(?:nr\.?|n\.?)\s*([0-9]+/[0-9]{4})\s+(?:del)\s+(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})", text, re.I)
-    if not number_match:
-        raise ValueError("Numero/data DDT non riconosciuti nel PDF.")
-    ddt_number = number_match.group(1).strip()
-    ddt_date = _parse_date(number_match.group(2))
+    header = _find_header([text, *candidates])
+    if not header:
+        raise ValueError(_header_error(text))
+    ddt_number, raw_date = header
+    ddt_date = _parse_date(raw_date)
     if not ddt_date:
         raise ValueError("Data DDT non riconosciuta.")
 
