@@ -99,9 +99,15 @@ def order_references_match(left: str | None, right: str | None) -> bool:
     left_year, left_body = _parse_order_reference(left)
     right_year, right_body = _parse_order_reference(right)
 
+    # Ignora la revisione finale V0, V1, V2 ecc.
+    # Esempio: 12345V0 e 12345V1 diventano entrambi 12345.
+    left_body = re.sub(r"V\d+$", "", left_body)
+    right_body = re.sub(r"V\d+$", "", right_body)
+
     if not left_body or not right_body or left_body != right_body:
         return False
 
+    # Se entrambi gli anni sono presenti, devono coincidere.
     return not left_year or not right_year or left_year == right_year
 
 
