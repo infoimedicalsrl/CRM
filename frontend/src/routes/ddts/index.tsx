@@ -54,7 +54,7 @@ type SortKey =
   | "ddt_date"
   | "customer_name"
   | "order_number"
-  | "line_count"
+  
   | "quantity"
   | "status";
 
@@ -978,9 +978,7 @@ function DDTsPage() {
                             : "—"}
                       </td>
 
-                      <td className="whitespace-nowrap px-2.5 py-3.5 text-right text-sm tabular-nums text-[#434655]">
-                        {d.line_count}
-                      </td>
+                    
 
                       <td className="whitespace-nowrap px-2.5 py-3.5 text-right text-sm font-medium tabular-nums text-[#121C2C]">
                         {formatNumber(d.quantity)}
@@ -1027,7 +1025,7 @@ function DDTsPage() {
 
                   {paginatedRows.length === 0 && (
                     <tr>
-                      <td colSpan={9} className="px-4 py-14 text-center">
+                     <td colSpan={8}
                         <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
                           <Truck className="size-9 text-[#A1ABC0]" />
                           <p className="font-semibold text-[#121C2C]">
